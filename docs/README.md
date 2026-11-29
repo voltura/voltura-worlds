@@ -2,7 +2,7 @@
 
 The app has 27 built-in Worlds, independent display assignments, Random and Random Solar System, optional body statistics, local audio reaction and silent video playback. It includes Solar System Journey with arrival statistics, optional desktop right-click menus, HDR output, adaptive display performance, video framing and speed controls, and saved desktop presets.
 
-The current release, [0.6.12](release-0.6.12.md), reduces rendering work and releases memory during pauses.
+The current release, [0.6.13](release-0.6.13.md), gives the snowfall in Swedish Christmas local gusts that vary with distance.
 
 ## Using and maintaining the app
 

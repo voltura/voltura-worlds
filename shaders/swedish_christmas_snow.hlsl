@@ -31,17 +31,21 @@ SnowSprite VS(uint vertex : SV_VertexID,uint id : SV_InstanceID) {
  float spawn=hash(float3(id,pass,cycle+43.));
  float band=floor(hash(key+5.)*5.);
  float bandCenter=hash(float3(band,pass,71.))+t*.009;
- float clustered=frac(bandCenter+(spawn-.5)*.22);
+ float clustered=bandCenter+(spawn-.5)*.22;
  float origin=hash(key+6.)<.30?clustered:spawn;
 
- // Travelling gusts bend nearby paths together. Individual flakes flutter
- // through the flow and react more or less strongly depending on their depth.
- float windPhase=t*.79+3.7*y-3.1*origin;
- float wind=.042*sin(windPhase)+.047*sin(t*.36-2.9*y+2.4*origin);
- wind+=.013*sin(2.*windPhase+.8);
- float drift=t*lerp(.004,.013,depth)+wind*lerp(.52,1.45,depth);
- drift+=lerp(.003,.019,depth)*sin(t*1.37+phase);
- float x=frac(origin+drift/(aspect+.30))*(aspect+.30)-.15;
+ // Wrap the prevailing drift beyond the reach of a gust on either edge.
+ const float margin=.20;
+ float span=aspect+2.*margin;
+ float x=frac(origin+t*lerp(.004,.013,depth)/span)*span-margin;
+
+ // Sample moving pockets of air along the fall. Within each layer the larger
+ // flakes sit slightly closer, so overlapping paths can catch different gusts.
+ float3 air=float3(x,y,pass+.65*(size-.5));
+ float gust=noise(air*float3(1.4,1.2,1.7)+t*float3(-.42,.09,.16))-.5;
+ float eddy=noise(air*float3(3.6,2.8,2.3)+t*float3(.39,-.27,-.43)+17.)-.5;
+ x+=lerp(.52,1.45,depth)*(.15*gust+.06*eddy);
+ x+=lerp(.003,.019,depth)*sin(t*lerp(1.,1.8,hash(key+11.))+phase);
 
  float radius=lerp(.00090,.0047,depth*depth)*lerp(.66,1.62,size);
  float softness=lerp(.18,.48,depth*hash(key+7.));
