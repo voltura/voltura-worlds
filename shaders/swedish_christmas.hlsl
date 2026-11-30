@@ -7,7 +7,7 @@ SamplerState linearClamp : register(s0);
 // Positions and animation timings follow the Julkalender artwork overlays.
 static const float artworkAspect=1672./941.;
 static const float2 artworkMetric=float2(artworkAspect,1.);
-static const float2 chimney=float2(.652,.327);
+static const float2 chimney=float2(.6535,.326);
 static const float3 lamps[]={
  float3(.861,.491,0),float3(.850,.532,1),float3(.886,.531,2),
  float3(.851,.592,1),float3(.897,.581,0),float3(.870,.645,2),
@@ -54,11 +54,24 @@ float radialGlow(float2 offset,float radius) {
  return saturate(1.-length(offset)/radius);
 }
 
-float3 chimneySmoke(float3 color,float2 p,ChristmasFrame frame) {
+float3 chimneySmoke(float3 color,float2 p,float t,ChristmasFrame frame) {
  // Limit the puff work to the chimney and the sky immediately above it.
- [branch]if(any(p<float2(.630,.115))||any(p>float2(.724,.354)))return color;
  float2 position=(p-chimney)*artworkMetric;
- float transmission=1.;
+ float height=-position.y;
+ float lateral=position.x-.42*height;
+ [branch]if(height<0.||height>.21||abs(lateral)>.015+.27*height)return color;
+
+ // Advect the wisps at the rise speed of the puffs. The bend grows as
+ // the smoke clears the lip, leaving the point of emission anchored.
+ float2 drifting=float2(lateral,height-t*.018);
+ float eddy=noise(float3(drifting*float2(86.,68.),0.));
+ float wisps=noise(float3((drifting+float2(eddy*.007,0.))*float2(195.,143.),7.));
+ position.x-=(eddy-.5)*min(height*.19,.022);
+
+ // A continuous stream reaches the first few puffs even as a new puff forms.
+ float streamRadius=.007+min(height,.055)*.13;
+ float stream=1.-smoothstep(0.,streamRadius,abs(position.x-.37*height));
+ float transmission=1.-stream*(1.-smoothstep(.019,.062,height))*lerp(.29,.42,frame.daylight);
  [unroll]for(int i=0;i<9;i++){
   float4 puff=frame.puffs[i];
   float spread=puff.z,opacity=puff.w;
@@ -68,7 +81,8 @@ float3 chimneySmoke(float3 color,float2 p,ChristmasFrame frame) {
   transmission*=1.-opacity*.54*radialGlow(delta-spread*float2(.43,-.48),spread*.85);
  }
  float3 smokeColor=lerp(float3(.58,.69,.86),float3(.93,.85,.72),frame.daylight);
- return lerp(smokeColor,color,transmission);
+ float opacity=(1.-transmission)*(.51+.52*eddy+.46*wisps)*smoothstep(0.,.002,height);
+ return lerp(color,smokeColor,saturate(opacity));
 }
 
 float3 twinkleTree(float3 color,float2 p,float t,float pixelSize) {
@@ -116,7 +130,7 @@ float4 PS(ChristmasFrame frame) : SV_TARGET {
  color+=twilight*day*float3(.19,.055,.015)*(1.-smoothstep(.1,.75,p.y));
 
  float pixelSize=.5*cover.y/resolution.y;
- color=chimneySmoke(color,p,frame);
+ color=chimneySmoke(color,p,t,frame);
  color=twinkleTree(color,p,t,pixelSize);
  color=glitterSnow(color,p,pixelSize,frame);
  return float4(tone(color),1.);
