@@ -27,7 +27,7 @@
     tropical_paradise: ['24', 'Tropical Paradise', 'Jungle shade. Falling water. A turquoise escape.'],
     tropical_island: ['25', 'Tropical Island', 'A sunlit beach. Turquoise waves. Palms in the breeze.'],
     solar_system_journey: ['26', 'Solar System Journey', 'One continuous journey. Eleven celestial bodies. Discover each on arrival.', '0.6.5'],
-    swedish_christmas: ['27', 'Swedish Christmas', 'Smoke curls from the chimney as fresh snow drifts past the cottage.', '0.6.14']
+    swedish_christmas: ['27', 'Swedish Christmas', 'Smoke curls from the chimney and the snow glitters in front of the cottage.', '0.6.14-glints']
   };
   const video = document.querySelector('#world-video');
   const toggle = document.querySelector('#play-toggle');

@@ -46,7 +46,7 @@ ChristmasFrame VS(uint id : SV_VertexID) {
  }
  frame.glints[2]=0.;
  [unroll]for(int i=0;i<10;i++)
-  frame.glints[i/4][i%4]=pow(max(0.,sin(t*(.78+i*.057)+i*3.7)),10.);
+  frame.glints[i/4][i%4]=pow(max(0.,sin(t*(.94+i*.041)+i*3.7)),6.);
  return frame;
 }
 
@@ -101,17 +101,23 @@ float3 twinkleTree(float3 color,float2 p,float t,float pixelSize) {
 }
 
 float3 glitterSnow(float3 color,float2 p,float pixelSize,ChristmasFrame frame) {
- [branch]if(p.y<.77||p.y>.94)return color;
+ [branch]if(p.y<.77||p.y>.95)return color;
  [unroll]for(int i=0;i<10;i++){
   float strength=frame.glints[i/4][i%4];
-  float size=.0030*(i%3==0?1.25:1.);
+  float size=.0070*(i%3==0?1.25:1.);
   float2 delta=(p-snowGlints[i])*artworkMetric;
   float2 quadrant=abs(delta);
-  [branch]if(strength>.1&&all(quadrant<size*1.85)){
+  [branch]if(strength>.08&&all(quadrant<size*1.65)){
    float warm=smoothstep(.4,.8,p.x)*(1.-frame.daylight);
    float3 reflection=lerp(float3(.66,.80,1.),float3(1.,.85,.62),warm);
-   float core=1.-smoothstep(size*.15,min(size*.77,size*.25+pixelSize),length(delta));
-   color+=reflection*strength*(.52*core+.13*radialGlow(delta,size*1.5));
+   float distanceToCenter=length(delta);
+   float core=1.-smoothstep(size*.08,size*.24+pixelSize,distanceToCenter);
+   float2 reach=saturate(1.-quadrant/size);
+   float2 armWidth=max(pixelSize*2.,size*.17)*reach.yx;
+   float2 arms=(1.-smoothstep(max(0.,armWidth-pixelSize),armWidth+pixelSize,quadrant))*reach.yx;
+   float halo=radialGlow(delta,size*1.65);
+   color*=1.-.22*halo*strength;
+   color+=reflection*strength*(1.12*core+.84*max(arms.x,arms.y)+.22*halo);
   }
  }
  return color;
