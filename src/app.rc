@@ -13,13 +13,13 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "Voltura AB"
    VALUE "FileDescription", "Voltura Worlds"
-   VALUE "FileVersion", "0.6.14.0"
+   VALUE "FileVersion", "0.6.15.0"
    VALUE "InternalName", "VolturaWorlds"
    VALUE "LegalCopyright", "Copyright (c) Voltura AB"
    VALUE "Comments", "Developer: Joakim Skoglund; Website: https://worlds.voltura.se/; Support: https://github.com/voltura/voltura-worlds/issues; Address: Voltura AB, Hästholmsvägen 33, SE-131 71 Nacka, Sweden"
    VALUE "OriginalFilename", "VolturaWorlds.exe"
    VALUE "ProductName", "Voltura Worlds"
-   VALUE "ProductVersion", "0.6.14"
+   VALUE "ProductVersion", "0.6.15"
   END
  END
  BLOCK "VarFileInfo"
