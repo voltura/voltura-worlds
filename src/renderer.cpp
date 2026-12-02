@@ -472,16 +472,11 @@ void Renderer::loadTropicalParadise(){
  device_->CreateShaderResourceView(nullptr,&empty,cpu(421));device_->CreateShaderResourceView(nullptr,&empty,cpu(422));
 }
 void Renderer::loadSwedishChristmas(){
- if(christmasNight_&&christmasDay_)return;
+ if(christmasNight_&&christmasDay_&&christmasTomte_)return;
  const auto directory=assetDirectory_/L"swedish-christmas";
  loadTexture(directory/L"night.jpg",christmasNight_,426,4096);
  loadTexture(directory/L"day.jpg",christmasDay_,427,4096);
- D3D12_SHADER_RESOURCE_VIEW_DESC spare{};
- spare.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
- spare.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
- spare.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
- spare.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&spare,cpu(428));
+ loadTexture(directory/L"tomte-walk.png",christmasTomte_,428,288);
 }
 void Renderer::loadForestWater(){
  if(forestReflection_)return;
@@ -1088,8 +1083,8 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
  if(assignment.scene==Scene::Video)trimSceneTargets();
  else makeSceneTargets();
  if(assignment.scene!=Scene::Aurora&&auroraArtwork_){idle();releaseAsset(auroraArtwork_);}
- if(assignment.scene!=Scene::SwedishChristmas&&(christmasNight_||christmasDay_)){
-  idle();releaseAsset(christmasNight_);releaseAsset(christmasDay_);
+ if(assignment.scene!=Scene::SwedishChristmas&&(christmasNight_||christmasDay_||christmasTomte_)){
+  idle();releaseAsset(christmasNight_);releaseAsset(christmasDay_);releaseAsset(christmasTomte_);
  }
  const bool journey=assignment.scene==Scene::SolarSystemJourney;
  JourneyFrame tour{};JourneyProjection projection{};if(journey){tour=journeyFrame(data.time,data.flow,float(width_)/height_);projection=projectJourney(tour,width_,height_);}

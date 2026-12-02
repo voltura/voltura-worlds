@@ -207,7 +207,7 @@ private:
  bool alignedBloom()const{return width_%4==0&&height_%4==0;}
  ComPtr<ID3D12Resource> forestReflection_,tropicalArtwork_,islandArtwork_,islandSand_;
  ComPtr<ID3D12PipelineState> forestWater_,tropicalParadise_,tropicalIsland_,islandCoastPipeline_,islandComposite_;
- ComPtr<ID3D12Resource> christmasNight_,christmasDay_;
+ ComPtr<ID3D12Resource> christmasNight_,christmasDay_,christmasTomte_;
  ComPtr<ID3D12PipelineState> swedishChristmas_;
  ComPtr<ID3D12PipelineState> swedishChristmasSnow_;
  void loadSwedishChristmas();

@@ -2,11 +2,13 @@
 #include "swedish_christmas_common.hlsli"
 Texture2D<float4> nightArtwork : register(t0);
 Texture2D<float4> dayArtwork : register(t1);
+Texture2D<float4> tomteArtwork : register(t2);
 SamplerState linearClamp : register(s0);
 
 // Positions and animation timings follow the Julkalender artwork overlays.
 static const float artworkAspect=1672./941.;
 static const float2 artworkMetric=float2(artworkAspect,1.);
+#include "swedish_christmas_tomte.hlsli"
 static const float2 chimney=float2(.6535,.326);
 static const float3 lamps[]={
  float3(.861,.491,0),float3(.850,.532,1),float3(.886,.531,2),
@@ -26,6 +28,7 @@ struct ChristmasFrame {
  nointerpolation float4 puffs[9] : TEXCOORD1;
  nointerpolation float4 glints[3] : TEXCOORD10;
  nointerpolation float daylight : TEXCOORD13;
+ nointerpolation float4 tomte[5] : TEXCOORD14;
 };
 
 ChristmasFrame VS(uint id : SV_VertexID) {
@@ -33,6 +36,7 @@ ChristmasFrame VS(uint id : SV_VertexID) {
  frame.uv=float2((id<<1)&2,id&2);
  frame.position=float4(frame.uv*float2(2,-2)+float2(-1,1),0,1);
  frame.daylight=christmasDaylight(time);
+ poseTomte(artworkCover(resolution),frame.tomte);
  // The animation of each puff and glint is uniform across the image.
  float t=time*movement;
  [unroll]for(int i=0;i<9;i++){
@@ -124,9 +128,8 @@ float3 glitterSnow(float3 color,float2 p,float pixelSize,ChristmasFrame frame) {
 }
 
 float4 PS(ChristmasFrame frame) : SV_TARGET {
- float2 cover=float2(resolution.x/resolution.y/artworkAspect,1.);
- cover/=max(1.,cover.x);
- float2 p=(frame.uv-.5)*cover+float2(lerp(.5,.66,1.-cover.x),.5);
+ float2 cover=artworkCover(resolution);
+ float2 p=(frame.uv-.5)*cover+artworkCenter(cover);
  float t=time*movement;
  float daylight=frame.daylight;
  float twilight=4.*daylight*(1.-daylight);
@@ -139,5 +142,6 @@ float4 PS(ChristmasFrame frame) : SV_TARGET {
  color=chimneySmoke(color,p,t,frame);
  color=twinkleTree(color,p,t,pixelSize);
  color=glitterSnow(color,p,pixelSize,frame);
+ color=paintTomte(color,p,daylight,frame.tomte);
  return float4(tone(color),1.);
 }
