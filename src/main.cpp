@@ -28,7 +28,7 @@
 using namespace worlds;
 namespace {
 constexpr UINT trayMessage=WM_APP+1,errorMessage=WM_APP+2,openLibraryMessage=WM_APP+3,renderStatusMessage=WM_APP+4;
-constexpr int monitorId=100,visualizationId=110,applyAllId=113,reactionId=120,qualityId=121,fpsId=122,paletteId=123,batteryId=124,deviceId=125,pauseId=126,retryId=127,communityId=128,importId=129,videoImportId=130,videoFitId=131,advancedId=132,resetId=133,randomIntervalId=134,bodyStatisticsId=135,performanceStatusId=136,outputId=137,videoSpeedId=138,videoCenterId=139,videoXId=140,videoYId=141,presetsId=142;
+constexpr int monitorId=100,visualizationId=110,applyAllId=113,reactionId=120,qualityId=121,fpsId=122,paletteId=123,batteryId=124,deviceId=125,pauseId=126,retryId=127,communityId=128,importId=129,videoImportId=130,videoFitId=131,advancedId=132,resetId=133,randomIntervalId=134,bodyStatisticsId=135,performanceStatusId=136,outputId=137,videoSpeedId=138,videoCenterId=139,videoXId=140,videoYId=141,presetsId=142,christmasLocalTimeId=143;
 using shellmenu::visualizations;
 constexpr int randomChoice=int(std::size(visualizations))-4;
 constexpr int solarRandomChoice=randomChoice+1;
@@ -87,7 +87,9 @@ void layoutLibrary(){
  SCROLLINFO si{sizeof(si),SIF_RANGE|SIF_PAGE|SIF_POS,0,total-1,UINT(std::max(0,visible)),scrollOffset,0};SetScrollInfo(library,SB_VERT,&si,TRUE);
  HDWP batch=BeginDeferWindowPos(int(layoutItems.size()));
  for(auto& item:layoutItems){bool show=!item.advanced||advancedOpen;bool side=item.advanced&&sideExpansion;int x=side?item.sx:item.x,y=side?item.sy:item.y,width=side?item.sw:item.w,height=side?item.sh:item.h;
-  if(GetDlgCtrlID(item.hwnd)==retryId)show=previewMode||desktopConnectionProblem||renderingProblem||outputPresentationProblem;
+  int id=GetDlgCtrlID(item.hwnd);
+  if(id==christmasLocalTimeId||id==bodyStatisticsId)show=(GetWindowLongPtrW(item.hwnd,GWL_STYLE)&WS_VISIBLE)!=0;
+  if(id==retryId)show=previewMode||desktopConnectionProblem||renderingProblem||outputPresentationProblem;
   if(item.footer&&advancedOpen&&!sideExpansion)y+=540;
   y+=10;
   if(!side&&x+width==715)width+=5;
@@ -302,6 +304,12 @@ void syncControls(bool refreshHidden=false){
  setComboSelection(visualizationId,choice);
  SendDlgItemMessageW(library,bodyStatisticsId,BM_SETCHECK,(a.scene==Scene::SolarSystemJourney?a.journeyShowBodyStatistics:a.showBodyStatistics)?BST_CHECKED:BST_UNCHECKED,0);
  EnableWindow(GetDlgItem(library,bodyStatisticsId),a.random||a.scene==Scene::SolarSystemJourney||bodyFacts(a.scene)!=nullptr);
+ bool christmasSelected=!a.random&&a.scene==Scene::SwedishChristmas;
+ ShowWindow(GetDlgItem(library,bodyStatisticsId),christmasSelected?SW_HIDE:SW_SHOWNA);
+ auto localTime=GetDlgItem(library,christmasLocalTimeId);
+ int localTimeCheck=a.christmasFollowLocalTime?BST_CHECKED:BST_UNCHECKED;
+ if(SendMessageW(localTime,BM_GETCHECK,0,0)!=localTimeCheck)SendMessageW(localTime,BM_SETCHECK,localTimeCheck,0);
+ ShowWindow(localTime,christmasSelected?SW_SHOWNA:SW_HIDE);
 } 
 // Library, tray and shell commands use the same per-display transition.
 bool selectVisualization(int choice,const std::wstring& displayId=L""){
@@ -629,7 +637,7 @@ LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  if(msg==WM_SETTINGCHANGE||msg==WM_THEMECHANGED){ui::refresh(hwnd);for(auto& item:layoutItems){wchar_t name[32]{};GetClassNameW(item.hwnd,name,32);if(!wcscmp(name,L"ComboBox"))ui::themeCombo(item.hwnd);else SetWindowTheme(item.hwnd,ui::dark?L"DarkMode_Explorer":L"Explorer",nullptr);}if(msg==WM_SETTINGCHANGE&&w==SPI_SETWORKAREA)resizeLibrary();return 0;}
  if(msg==WM_ERASEBKGND){RECT r;GetClientRect(hwnd,&r);FillRect((HDC)w,&r,ui::backgroundBrush);return 1;}
  if(msg==WM_CTLCOLORSTATIC||msg==WM_CTLCOLORBTN||msg==WM_CTLCOLORLISTBOX){SetTextColor((HDC)w,ui::foreground);SetBkColor((HDC)w,msg==WM_CTLCOLORLISTBOX?ui::surface:ui::background);return (LRESULT)(msg==WM_CTLCOLORLISTBOX?ui::surfaceBrush:ui::backgroundBrush);}
- if(msg==WM_NOTIFY){auto custom=reinterpret_cast<NMCUSTOMDRAW*>(l);if((custom->hdr.idFrom==batteryId||custom->hdr.idFrom==bodyStatisticsId)&&custom->hdr.code==NM_CUSTOMDRAW&&custom->dwDrawStage==CDDS_PREPAINT){
+ if(msg==WM_NOTIFY){auto custom=reinterpret_cast<NMCUSTOMDRAW*>(l);if((custom->hdr.idFrom==batteryId||custom->hdr.idFrom==bodyStatisticsId||custom->hdr.idFrom==christmasLocalTimeId)&&custom->hdr.code==NM_CUSTOMDRAW&&custom->dwDrawStage==CDDS_PREPAINT){
   auto dc=custom->hdc;RECT r=custom->rc;FillRect(dc,&r,ui::backgroundBrush);RECT check{r.left+px(2),r.top+px(5),r.left+px(20),r.top+px(23)};
   auto pen=CreatePen(PS_SOLID,px(1),ui::accent);auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,ui::surfaceBrush);Rectangle(dc,check.left,check.top,check.right,check.bottom);
   if(SendMessageW(custom->hdr.hwndFrom,BM_GETCHECK,0,0)==BST_CHECKED){MoveToEx(dc,check.left+px(3),check.top+px(9),nullptr);LineTo(dc,check.left+px(7),check.top+px(13));LineTo(dc,check.left+px(15),check.top+px(4));}
@@ -656,7 +664,7 @@ LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
    SetWindowTextW(GetDlgItem(hwnd,advancedId),advancedOpen?L"−  Adjustments":L"+  Adjustments");scrollOffset=0;SendMessageW(hwnd,WM_SETREDRAW,TRUE,0);resizeLibrary();return 0;
   }
   if(id==resetId){
-   {std::lock_guard lock(stateMutex);if(!surfaces.empty()){auto& a=selected();a.params=Parameters{};a.reaction=Reaction::Off;a.fit=false;a.videoSettings={};selectedSurface().pendingVideoSpeed.reset();selectedSurface().videoMessage.clear();a.showBodyStatistics=false;a.journeyShowBodyStatistics=true;a.performance={};a.output=OutputPreference::Auto;}Settings defaults;settings.pauseBattery=defaults.pauseBattery;settings.audioDevice.clear();requestSave();}
+   {std::lock_guard lock(stateMutex);if(!surfaces.empty()){auto& a=selected();a.params=Parameters{};a.reaction=Reaction::Off;a.fit=false;a.videoSettings={};selectedSurface().pendingVideoSpeed.reset();selectedSurface().videoMessage.clear();a.showBodyStatistics=false;a.journeyShowBodyStatistics=true;a.christmasFollowLocalTime=false;a.performance={};a.output=OutputPreference::Auto;}Settings defaults;settings.pauseBattery=defaults.pauseBattery;settings.audioDevice.clear();requestSave();}
    syncControls();return 0;
   }
   if(id==presetsId){showSavedPresets(hwnd,presetContext());return 0;}
@@ -675,6 +683,7 @@ LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
    if(id==applyAllId){auto copy=a;auto pendingSpeed=copy.scene==Scene::Video?selectedSurface().pendingVideoSpeed:std::nullopt;for(auto& s:surfaces){bool found=false;for(auto& [key,entry]:settings.displays)if(key==s.monitor.id){entry=copyForDisplay(copy,entry,s.monitor.refreshHz);found=true;break;}if(!found)settings.displays.emplace_back(s.monitor.id,copyForDisplay(copy,Assignment{},s.monitor.refreshHz));s.randomCycle.reset(true,copy.randomPool);s.pendingVideoSpeed=pendingSpeed;s.videoMessage.clear();}}
    else if(event==CBN_SELCHANGE){int value=int(SendDlgItemMessageW(hwnd,id,CB_GETCURSEL,0,0));if(value<0)return 0;if(id==randomIntervalId&&value<int(randomIntervals.size())){a.randomInterval=randomIntervals[value];selectedSurface().randomCycle.reset(true,a.randomPool);}if(id==reactionId)a.reaction=Reaction(value);if(id==outputId)a.output=OutputPreference(value);if(id==qualityId)a.performance.quality=Quality(value);if(id==fpsId)a.performance.frameLimit=FrameLimit(value);if(id==paletteId)a.params.palette=value;if(id==videoFitId)a.fit=value==1;if(id==deviceId)settings.audioDevice=value>0?audioDevices.at(value-1).first:L"";}
    else if(id==bodyStatisticsId)(a.scene==Scene::SolarSystemJourney?a.journeyShowBodyStatistics:a.showBodyStatistics)=SendDlgItemMessageW(hwnd,id,BM_GETCHECK,0,0)==BST_CHECKED;
+   else if(id==christmasLocalTimeId)a.christmasFollowLocalTime=SendDlgItemMessageW(hwnd,id,BM_GETCHECK,0,0)==BST_CHECKED;
    else if(id==batteryId)settings.pauseBattery=SendDlgItemMessageW(hwnd,id,BM_GETCHECK,0,0)==BST_CHECKED;
    requestSave();}
   syncControls();return 0;
@@ -695,6 +704,7 @@ void showLibrary(){
  label(L"Visualization",30,158,120);combo(visualizationId,155,152,345,{});for(auto& v:visualizations)if(v.scene!=Scene::Video)ui::appendComboChoice(GetDlgItem(library,visualizationId),v.name);
  combo(randomIntervalId,515,152,205,{L"Every 30 seconds",L"Every 1 minute",L"Every 2 minutes",L"Every 5 minutes",L"Every 10 minutes",L"Every 15 minutes",L"Every 30 minutes"});
  control(L"BUTTON",L"Show body statistics",BS_AUTOCHECKBOX|WS_TABSTOP,155,190,345,28,bodyStatisticsId);
+ control(L"BUTTON",L"Follow local time",BS_AUTOCHECKBOX|WS_TABSTOP,155,190,345,28,christmasLocalTimeId);
  label(L"Audio reaction",30,232,120);combo(reactionId,155,226,170,{L"Off",L"Gentle",L"Expressive"});label(L"Palette",355,232,80);combo(paletteId,435,226,285,{L"Teal / violet / gold",L"Emerald / blue",L"Ember / gold",L"Silver"});
  control(L"BUTTON",L"Import video…",WS_TABSTOP,30,273,165,34,videoImportId);control(L"BUTTON",L"Presets…",WS_TABSTOP,205,273,165,34,presetsId);
  control(L"BUTTON",L"+  Adjustments",WS_TABSTOP,385,273,335,34,advancedId);

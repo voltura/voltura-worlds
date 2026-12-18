@@ -40,6 +40,7 @@ struct Assignment {
     RandomPool randomPool=RandomPool::All;
     bool showBodyStatistics=false;
     bool journeyShowBodyStatistics=true;
+    bool christmasFollowLocalTime=false;
 };
 struct Settings {
     Quality quality=Quality::Auto;

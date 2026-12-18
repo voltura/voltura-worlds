@@ -35,7 +35,7 @@ ChristmasFrame VS(uint id : SV_VertexID) {
  ChristmasFrame frame;
  frame.uv=float2((id<<1)&2,id&2);
  frame.position=float4(frame.uv*float2(2,-2)+float2(-1,1),0,1);
- frame.daylight=christmasDaylight(time);
+ frame.daylight=christmasDaylight();
  poseTomte(artworkCover(resolution),frame.tomte);
  // The animation of each puff and glint is uniform across the image.
  float t=time*movement;

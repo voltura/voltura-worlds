@@ -8,7 +8,7 @@ namespace worlds {
 inline double displayRefresh(double hz){return std::isfinite(hz)&&hz>=1&&hz<=1000?hz:60.;}
 inline double frameCeiling(const DisplayPerformance& p,double hz){return std::min(displayRefresh(hz),p.frameLimit==FrameLimit::Fps30?30.:60.);}
 inline bool canCopyFrameLimit(FrameLimit limit,double hz){return limit==FrameLimit::Auto||displayRefresh(hz)+.12>=(limit==FrameLimit::Fps30?30.:60.);}
-inline Assignment importForDisplay(const Assignment& source,const Assignment& destination){auto copy=source;copy.performance=destination.performance;copy.output=destination.output;copy.showBodyStatistics=destination.showBodyStatistics;return copy;}
+inline Assignment importForDisplay(const Assignment& source,const Assignment& destination){auto copy=source;copy.performance=destination.performance;copy.output=destination.output;copy.showBodyStatistics=destination.showBodyStatistics;copy.christmasFollowLocalTime=destination.christmasFollowLocalTime;return copy;}
 inline Assignment copyForDisplay(const Assignment& source,const Assignment& destination,double hz){auto copy=source;if(!canCopyFrameLimit(copy.performance.frameLimit,hz))copy.performance.frameLimit=destination.performance.frameLimit;return copy;}
 inline bool adaptiveDetail(Scene scene){return scene==Scene::Smoke||scene==Scene::Silk||scene==Scene::Eclipse||scene==Scene::Drift||scene==Scene::Contour||scene==Scene::Ripples||scene==Scene::Sun||scene==Scene::ForestWater||scene==Scene::TropicalIsland;}
 inline std::vector<double> cadenceLevels(const DisplayPerformance& p,double hz){

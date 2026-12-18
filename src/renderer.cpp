@@ -1219,6 +1219,13 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
  else if(assignment.scene==Scene::TropicalParadise){list_->SetGraphicsRootDescriptorTable(2,gpu(420));draw(tropicalParadise_.Get(),0,3);}
  else if(assignment.scene==Scene::ForestWater){list_->SetGraphicsRootDescriptorTable(2,gpu(417));draw(forestWater_.Get(),0,3);}
  else if(assignment.scene==Scene::SwedishChristmas){
+  // A negative hour selects the playback cycle in both Christmas shaders.
+  data.spare[1]=-1.f;
+  if(assignment.christmasFollowLocalTime){
+   SYSTEMTIME localTime{};
+   GetLocalTime(&localTime);
+   data.spare[1]=localTime.wHour+(localTime.wMinute*60+localTime.wSecond+localTime.wMilliseconds*.001f)/3600.f;
+  }
   list_->SetGraphicsRootDescriptorTable(2,gpu(426));draw(swedishChristmas_.Get(),0,3);
   constexpr float flakesPerLayer[]={245.f,120.f,28.f};
   const float aspect=vp.Width/vp.Height;
