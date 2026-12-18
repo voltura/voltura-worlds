@@ -33,7 +33,7 @@ for scene in (() if options.social_only else options.scenes):
         '--capture-dir', str(folder), '--scene', scene,
         '--width', '1600', '--height', '900',
         '--frames', '1' if scene == 'solar_system_journey' else '180', '--record', '240',
-        *(['--start-time', '142'] if scene == 'solar_system_journey' else []),
+        *(['--start-time', '294'] if scene == 'solar_system_journey' else []),
     ], check=True)
     subprocess.run([
         imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-loglevel', 'error', '-y',
@@ -41,7 +41,7 @@ for scene in (() if options.social_only else options.scenes):
         '-c:v', 'libx264', '-crf', '22', '-preset', 'medium', '-pix_fmt', 'yuv420p',
         '-an', '-movflags', '+faststart', str(destination / f'{scene}.mp4'),
     ], check=True)
-    poster = 'frame-00000.png' if scene == 'solar_system_journey' else 'frame-00120.png'
+    poster = 'frame-00150.png' if scene == 'solar_system_journey' else 'frame-00120.png'
     with Image.open(folder / poster) as picture:
         picture.convert('RGB').save(destination / f'{scene}.jpg', quality=90)
     print(f'Captured {scene}: 8 seconds, 1600 x 900, native 30 fps.', flush=True)
@@ -57,7 +57,7 @@ def font(size, bold=False):
     return ImageFont.truetype(str(font_dir / ('segoeuib.ttf' if bold else 'segoeui.ttf')), size)
 draw.text((28, 19), 'voltura worlds', font=font(25), fill='#b5c2cc')
 draw.text((26, 58), 'Your desktop, alive.', font=font(67), fill='#f1f4f7')
-draw.text((30, 153), '26 animated Worlds. A whole Solar System to explore.', font=font(25), fill='#98eddc')
+draw.text((30, 153), '27 animated Worlds. A whole Solar System to explore.', font=font(25), fill='#98eddc')
 # Eleven new native scenes, with Earth as the full-frame feature.
 with Image.open(destination / 'earth.jpg') as source:
     tile = ImageOps.contain(source.convert('RGB'), (584, 329), Image.Resampling.LANCZOS)

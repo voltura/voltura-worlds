@@ -18,7 +18,7 @@
     mars: ['15', 'Mars', 'Red deserts. A different horizon.'],
     jupiter: ['16', 'Jupiter', 'Cloud belts. A storm that keeps turning.'],
     saturn: ['17', 'Saturn', 'Golden light. Rings full of detail.'],
-    uranus: ['18', 'Uranus', 'Pale cyan. A world on its side.'],
+    uranus: ['18', 'Uranus', 'A bright polar cap and delicate rings, inspired by Webb’s infrared view.', '0.6.18'],
     neptune: ['19', 'Neptune', 'Blue winds. White clouds. A distant storm.'],
     moon: ['20', 'Moon', 'Cratered light. A tour of the near and far sides.'],
     pluto: ['21', 'Pluto', 'A bright heart. At the edge of the familiar.'],
@@ -26,7 +26,7 @@
     forest_water: ['23', 'Forest Water', 'Woodland reflections. Ripples beneath drifting leaves.'],
     tropical_paradise: ['24', 'Tropical Paradise', 'Jungle shade. Falling water. A turquoise escape.'],
     tropical_island: ['25', 'Tropical Island', 'A sunlit beach. Turquoise waves. Palms in the breeze.'],
-    solar_system_journey: ['26', 'Solar System Journey', 'One continuous journey. Eleven celestial bodies. Discover each on arrival.', '0.6.5'],
+    solar_system_journey: ['26', 'Solar System Journey', 'One continuous journey. Eleven celestial bodies. Discover each on arrival.', '0.6.18'],
     swedish_christmas: ['27', 'Swedish Christmas', 'Snow glitters outside the cottage. Enable Follow local time in the app to sync the lighting with your Windows clock.', '0.6.14-glints']
   };
   const video = document.querySelector('#world-video');

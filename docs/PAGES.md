@@ -26,7 +26,7 @@ To refresh the eleven Solar System Worlds while retaining the other recordings:
 python scripts/capture-site-media.py --scenes mercury venus earth mars jupiter saturn uranus neptune moon pluto sun
 ```
 
-Solar System Journey records eight seconds of the Earth-to-Moon approach at normal speed, including arrival. Its poster shows both bodies during travel.
+Solar System Journey records eight seconds of the approach to Uranus at normal speed, including arrival. Its poster shows Uranus and its rings at the stop.
 
 The social preview is regenerated after capture. To regenerate only that preview from existing native posters, use `--social-only`.
 
