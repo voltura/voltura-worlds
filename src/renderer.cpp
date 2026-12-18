@@ -23,6 +23,7 @@ static D3D12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE type){D3D12_HEAP_PROPERTIES h{
 static D3D12_RESOURCE_DESC bufferDesc(uint64_t size){D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d.Width=size;d.Height=1;d.DepthOrArraySize=1;d.MipLevels=1;d.SampleDesc.Count=1;d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;return d;}
 struct Projected {size_t index;float depth,x,y,radius;};
 struct JourneyProjection {std::array<float,3> forward{};std::array<Projected,journeyBodies.size()> visible{};size_t count=0;};
+static float journeyBodyExtent(Scene scene){return scene==Scene::Saturn?2.4f:scene==Scene::Uranus?2.1f:1.5f;}
 static JourneyProjection projectJourney(const JourneyFrame& tour,unsigned width_,unsigned height_){
   using Vec=std::array<float,3>;
   auto sub=[](Vec a,Vec b){return Vec{a[0]-b[0],a[1]-b[1],a[2]-b[2]};};
@@ -36,7 +37,7 @@ static JourneyProjection projectJourney(const JourneyFrame& tour,unsigned width_
    const auto& body=journeyBodies[i];Vec offset=sub(Vec{body.x,body.y,body.z},tour.camera);
    float depth=dot(offset,forward);if(depth<=body.radius)continue;
    float x=focal*dot(offset,right)/depth,y=focal*dot(offset,up)/depth;
-   float radius=focal*body.radius/depth,extent=radius*(body.scene==Scene::Saturn?2.4f:1.5f);
+   float radius=focal*body.radius/depth,extent=radius*journeyBodyExtent(body.scene);
    if(std::abs(x)>float(width_)/shortEdge*.5f+extent||std::abs(y)>float(height_)/shortEdge*.5f+extent||radius*shortEdge<.35f)continue;
    visible[visibleCount++]={i,depth,x,y,radius};
   }
@@ -1190,7 +1191,7 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
    // their own pixels, rather than running a full-screen material per body.
    // Saturn's outer ring is 2.322 radii; the Sun ends at 1.48. Leave an
    // additional two pixels for derivative-based edge coverage.
-   float extent=body.radius*(journeyBodies[body.index].scene==Scene::Saturn?2.4f:1.5f)*shortEdge+2;
+   float extent=body.radius*journeyBodyExtent(journeyBodies[body.index].scene)*shortEdge+2;
    float centerX=width_*.5f+body.x*shortEdge,centerY=height_*.5f-body.y*shortEdge;
    auto bounded=[](float value,unsigned limit){return LONG(std::clamp(value,0.f,float(limit)));};
    D3D12_RECT bounds{bounded(std::floor(centerX-extent),width_),bounded(std::floor(centerY-extent),height_),bounded(std::ceil(centerX+extent),width_),bounded(std::ceil(centerY+extent),height_)};

@@ -2,7 +2,7 @@
 
 The app has 27 built-in Worlds, independent display assignments, Random and Random Solar System, optional body statistics, local audio reaction and silent video playback. It includes Solar System Journey with arrival statistics, optional desktop right-click menus, HDR output, adaptive display performance, video framing and speed controls, and saved desktop presets.
 
-The current release, [0.6.17](release-0.6.17.md), adds an option to sync Swedish Christmas lighting with the Windows clock.
+The current release, [0.6.18](release-0.6.18.md), updates Uranus in the standalone World and Solar System Journey with Webb-inspired rings and a bright polar cap.
 
 ## Using and maintaining the app
 

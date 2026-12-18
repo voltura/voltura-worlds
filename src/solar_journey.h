@@ -31,9 +31,9 @@ inline JourneyFrame journeyFrame(double seconds,float drift,float aspect){
  JourneyFrame frame;frame.stop=size_t(phase/leg);
  float local=float(phase-frame.stop*leg),u=journeyEase((local-25)/12);
  const auto& a=journeyBodies[frame.stop];const auto& b=journeyBodies[(frame.stop+1)%journeyBodies.size()];
- // Saturn needs room for its rings. Portrait framing leaves the lower card
+ // Saturn and Uranus need room for their rings. Portrait framing leaves the lower card
  // clear; both camera endpoints use the same framing convention.
- auto distance=[&](const JourneyBody& body){return body.radius*(body.scene==Scene::Saturn?7.8f:4.8f)/std::min(1.f,aspect);};
+ auto distance=[&](const JourneyBody& body){return body.radius*(body.scene==Scene::Saturn?7.8f:body.scene==Scene::Uranus?6.7f:4.8f)/std::min(1.f,aspect);};
  const float ax[3]={a.x,a.y,a.z},bx[3]={b.x,b.y,b.z};
  float arch=std::sin(u*3.14159265f);
  for(int i=0;i<3;i++)frame.camera[i]=frame.target[i]=ax[i]+(bx[i]-ax[i])*u;
