@@ -39,6 +39,9 @@ inline JourneyFrame journeyFrame(double seconds,float drift,float aspect){
  for(int i=0;i<3;i++)frame.camera[i]=frame.target[i]=ax[i]+(bx[i]-ax[i])*u;
  frame.camera[2]+=distance(a)+(distance(b)-distance(a))*u+arch*(frame.stop==10?48.f:8.f);
  frame.camera[1]+=arch*(frame.stop==10?14.f:2.f);
+ // A shallow lateral arc reveals the separation between stops. Its velocity
+ // vanishes at both ends so the camera settles into the existing hold.
+ frame.camera[0]+=arch*arch*(frame.stop%2?-.72f:.72f)*std::min(1.f,aspect);
  const float driftRadius=a.radius+(b.radius-a.radius)*u;
  frame.camera[0]+=std::sin(float(seconds*.045))*driftRadius*.055f*drift;
  frame.camera[1]+=std::sin(float(seconds*.033))*driftRadius*.035f*drift;

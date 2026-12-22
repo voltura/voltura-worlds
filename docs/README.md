@@ -2,13 +2,14 @@
 
 The app has 27 built-in Worlds, independent display assignments, Random and Random Solar System, optional body statistics, local audio reaction and silent video playback. It includes Solar System Journey with arrival statistics, optional desktop right-click menus, HDR output, adaptive display performance, video framing and speed controls, and saved desktop presets.
 
-The current release, [0.6.18](release-0.6.18.md), updates Uranus in the standalone World and Solar System Journey with Webb-inspired rings and a bright polar cap.
+The current release, [0.7.0](release-0.7.0.md), adds a visual library, personal rotations and more efficient artwork rendering. See the [previous release](release-0.6.18.md) for Uranus rendering notes.
 
 ## Using and maintaining the app
 
 - [User guide](USING.md): installation, library, adjustments, playback, video, displays and presets.
 - [Desktop presets and `.world` packages](PRESETS.md): persistence, display mapping, bundled media and validation.
 - [Body statistics](body-statistics.md): fact conventions, sources and card rendering.
+- [Rendering and resource choices](RENDERING.md) covers timing, working memory and development tools.
 - [HDR output](HDR.md): output selection, fallback and numeric diagnostics.
 - [Video implementation](VIDEO-IMPLEMENTATION.md): decoder support, GPU transfer, framing and playback rates.
 - [Automatic updates](UPDATES.md): settings, verification, staging and installation.

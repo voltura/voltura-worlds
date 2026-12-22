@@ -21,7 +21,7 @@ WaterField forestSurface(float2 p,float t) {
  WaterField field=(WaterField)0;
  // Two independent, slowly advecting breeze patches replace the continuous
  // crosshatch of equal-strength waves across the whole pond.
- float windTime=t*(.65+.35*flow);
+ float windTime=t*.65+.35*flowClock();
  float3 gust=waterGust(p*.73-float2(.031,.017)*windTime+7.3);gust.yz*=.73;
  float3 gust2=waterGust(p*1.17+float2(.019,-.026)*windTime+21.7);gust2.yz*=1.17;
  float3 curl=waterGust(p*1.9+float2(.012,-.015)*windTime+13.1);curl.yz*=1.9;
@@ -65,7 +65,7 @@ float3 forestEnvironment(float3 direction) {
 float3 pondLeaves(float3 color,float3 camera,float3 ray,float2 p,float t) {
  // Trace back the shared slow current before choosing persistent leaf IDs.
  // The lattice translates continuously; leaves never wrap or respawn at cells.
- float windTime=t*(.65+.35*flow);
+ float windTime=t*.65+.35*flowClock();
  float2 current=float2(.0031,.0017)*windTime;
  float2 cells=(p-current)*2.1;
  float footprint=max(length(ddx(cells)),length(ddy(cells)));
@@ -119,7 +119,7 @@ float3 pondLeaves(float3 color,float3 camera,float3 ray,float2 p,float t) {
 }
 
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
- float2 screen=(pixel.xy-resolution*.5)/resolution.y;
+ float2 screen=(uv-.5)*resolution/resolution.y;
  float3 camera=float3(0,-3.,3.);
  float3 forward=normalize(float3(0,4.,-3.));
  float3 up=normalize(cross(float3(1,0,0),forward));
@@ -127,13 +127,17 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float3 position=camera+ray*(-camera.z/min(ray.z,-.05));
  float t=time*movement;
  WaterField field=forestSurface(position.xy,t);
- float3 normal=normalize(float3(-field.slope,1));
+ // Short wind ripples disappear as the reflected footprint grows.
+ float nearWater=smoothstep(.15,.94,uv.y);
+ float2 breeze=sin(position.xy*float2(28.,38.)+position.yx*6.+t*float2(1.7,-2.3));
+ float2 windSlope=breeze*(.0013+.0026*nearWater)*turbulence*detail;
+ float3 normal=normalize(float3(-field.slope-windSlope,1));
  float3 reflected=reflect(ray,normal);
  float fresnel=.0204+.9796*pow(1.-saturate(dot(normal,-ray)),5.);
  float3 reflection=forestEnvironment(reflected);
  // Deep, tannin-darkened water: reflections dominate, with no sandy bottom.
- float3 water=float3(.017,.028,.019);
+ float3 water=lerp(float3(.013,.023,.019),float3(.025,.037,.021),nearWater);
  float3 c=reflection*(.57+fresnel*.85)+water*(1.-fresnel);
  c=pondLeaves(c,camera,ray,position.xy,t);
- return float4(tone(c),1);
+ return float4(artworkOutput(tone(c),uv*resolution),1);
 }

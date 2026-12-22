@@ -1,3 +1,4 @@
+#include "scene_catalog.h"
 #include "presets_ui.h"
 #include "video.h"
 #include "audio.h"
@@ -75,7 +76,7 @@ void refreshAfterCommit(State& s,std::stop_token stop,std::wstring outcome){
  }
 }
 SavedPreset selected(State& s,bool allowInvalid=false){auto i=SendMessageW(s.list,LB_GETCURSEL,0,0);if(i<0||size_t(i)>=s.presets.size())throw std::runtime_error("Choose a saved preset first.");if(!allowInvalid&&!s.presets[size_t(i)].error.empty())throw std::runtime_error(s.presets[size_t(i)].error);return s.presets[size_t(i)];}
-std::wstring worldLabel(const Assignment& a){if(a.random)return a.randomPool==RandomPool::SolarSystem?L"Random Solar System":L"Random";auto name=wide(sceneName(a.scene));name[0]=towupper(name[0]);std::replace(name.begin(),name.end(),L'_',L' ');return name;}
+std::wstring worldLabel(const Assignment& a){return shellmenu::playbackLabel(a);}
 void fillMetadata(State& s,const DesktopPreset& p){SetDlgItemTextW(s.window,nameId,wide(p.title).c_str());SetDlgItemTextW(s.window,descriptionId,wide(p.description).c_str());SetDlgItemTextW(s.window,attributionId,wide(p.attribution).c_str());std::wstring details;for(size_t i=0;i<std::min<size_t>(p.displays.size(),3);i++){if(i)details+=L"; ";details+=p.displays[i].label+L": "+worldLabel(p.displays[i].assignment);}if(p.displays.size()>3)details+=L"; "+std::to_wstring(p.displays.size()-3)+L" more. Choose Apply to review all displays.";SetWindowTextW(s.status,details.c_str());}
 DesktopPreset metadata(State& s,DesktopPreset p){p.title=utf8(text(GetDlgItem(s.window,nameId)));p.description=utf8(text(GetDlgItem(s.window,descriptionId)));p.attribution=utf8(text(GetDlgItem(s.window,attributionId)));validatePresetName(p.title);if(p.description.size()>4000||p.attribution.size()>2000)throw std::runtime_error("Description or attribution is too long.");return p;}
 void clearMapping(State& s){for(auto i=s.items.begin();i!=s.items.end();)if(i->mapping){DestroyWindow(i->window);i=s.items.erase(i);}else ++i;}

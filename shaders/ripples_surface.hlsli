@@ -80,7 +80,7 @@ void waterWindPacket(inout WaterField field,float2 p,float t,float2 direction,fl
 }
 
 void waterAmbient(inout WaterField field,float2 p,float t) {
- float windTime=t*(.65+.35*flow);
+ float windTime=t*.65+.35*flowClock();
  // Share the wind patch and curl field across scales, as one local breeze.
  float3 gust=waterGust(p*2.3-float2(windTime*.024,windTime*.011)+2.4);
  float3 curl=waterGust(p*4.1-float2(windTime*.016,-windTime*.009)+19.4);

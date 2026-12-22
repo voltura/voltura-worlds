@@ -2,6 +2,8 @@
 #include <windows.h>
 #include "video_settings.h"
 #include <array>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <filesystem>
 #include <vector>
@@ -35,6 +37,9 @@ struct Assignment {
     std::wstring video;
     bool fit=false;
     VideoSettings videoSettings;
+    // A snapshot keeps shuffled favorites and saved presets independent of future edits.
+    std::vector<Scene> playlist;
+    bool dayCycle=false,seasonal=false;
     bool random=false;
     int randomInterval=300;
     RandomPool randomPool=RandomPool::All;
@@ -42,7 +47,28 @@ struct Assignment {
     bool journeyShowBodyStatistics=true;
     bool christmasFollowLocalTime=false;
 };
+// Before 0.7 these controls were shared with other scenes and did nothing here.
+inline void migrateWinter(Assignment& a){
+ if(a.scene!=Scene::SwedishChristmas)return;
+ a.params.detail=a.params.flow=a.params.turbulence=a.params.density=1;
+ a.params.palette=0;
+ a.reaction=Reaction::Off;
+}
+struct Appearance { Parameters params; Reaction reaction; };
 struct Settings {
+    // Keep history out of Assignment, which is copied by the render worker.
+    std::map<std::wstring,std::map<Scene,Appearance>> appearances;
+    std::vector<Scene> favorites;
+    void remember(const std::wstring& id,const Assignment& a){
+        if(a.scene!=Scene::Video&&a.scene!=Scene::Off)
+            appearances[id][a.scene]={a.params,a.reaction};
+    }
+    void recall(const std::wstring& id,Assignment& a) const {
+        Appearance style{{},Reaction::Off};
+        if(auto d=appearances.find(id);d!=appearances.end())
+            if(auto i=d->second.find(a.scene);i!=d->second.end())style=i->second;
+        a.params=style.params;a.reaction=style.reaction;
+    }
     Quality quality=Quality::Auto;
     int fps=60;
     bool pauseBattery=true;

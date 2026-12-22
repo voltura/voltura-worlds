@@ -107,14 +107,15 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  // Local evolving emission cells and bright-region pulses remain visible with
  // Camera drift disabled. Broad observed features stay image aligned.
  float cells=noise(float3(q*28,t*.14))*.65+noise(float3(q*63+9,t*.23))*.35;
- intensity*=1+active*(cells-.5)*.30;
+ float flare=smoothstep(.34,.88,detailSource)*(.5+.5*sin(t*.81+cells*5.));
+ intensity*=1+active*((cells-.5)*.32+.14*flare);
  int quality=int(spare0.x);
  float3 loops=prominenceEmission(q,t,active,quality);
  intensity*=1+audio*.045;
  if(palette>.5&&palette<1.5)loops*=float3(1,1.25,1.2);
  else if(palette>1.5&&palette<2.5)loops*=float3(1,.72,.70);
  else if(palette>2.5)loops=dot(loops,float3(.3,.59,.11))*float3(.82,.85,.9);
- float3 color=sunColor(max(intensity,0))+loops*active*(1-smoothstep(1.40,1.47,r))*(1+audio*.045);
+ float3 color=sunColor(max(intensity,0))+loops*active*(.97+.08*flare)*(1-smoothstep(1.40,1.47,r))*(1+audio*.045);
  #ifdef JOURNEY
  // Corona is emissive but the photosphere must still occlude distant bodies.
  float alpha=max(1-smoothstep(.995,1.005,r),saturate(max(color.r,max(color.g,color.b))*2));

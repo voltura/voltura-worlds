@@ -9,13 +9,15 @@ float venusCloud(float3 n){
  // Positive inverse rotation moves clouds westward, opposite Earth.
  float3 p=venusRY(n,t*(2*venusPi/900)+shear);
  float drift=t*.00022*turbulence;
- float3 warp=float3(fbm(p*2.4+float3(7,0,drift)),fbm(p*2.4+float3(0,9,drift)),fbm(p*2.4+float3(drift,0,13)))-.5;
+ float3 warp=float3(cloudNoise(p*2.4+float3(7,0,drift)),cloudNoise(p*2.4+float3(0,9,drift)),cloudNoise(p*2.4+float3(drift,0,13)))-.5;
  float3 w=p+warp*.40;
- float broad=fbm(w*float3(3.8,7.5,3.8)+float3(0,0,drift));
- float ribbons=sin(w.y*27+5*w.x*w.z+fbm(w*7)*3);
- float fine=fbm(w*24+float3(drift,0,0))-.5;
+ float broad=cloudNoise(w*float3(3.8,7.5,3.8)+float3(0,0,drift));
+ float ribbons=sin(w.y*27+5*w.x*w.z+cloudNoise(w*7)*3);
+ // The upper deck shears past the broad layer without a longitude seam.
+ float3 upper=venusRY(w,drift*(1.4-n.y*n.y));
+ float fine=cloudNoise(upper*float3(18,33,18)+float3(drift,0,0))-.5;
  float polar=smoothstep(.65,.98,abs(n.y));
- return saturate(.48+(broad-.48)*1.35+ribbons*.055+fine*.24*detail-polar*.08);
+ return saturate(.48+(broad-.48)*1.35+ribbons*.055+fine*.31*detail-polar*.08);
 }
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float2 q=venusScreen(uv);float r=length(q),edge=max(fwidth(r),.00001);
@@ -38,7 +40,7 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float diffuse=incidence*(.65+.35/max(incidence+max(n.z,.02),.08));
  float limb=pow(1-saturate(n.z),3);
  float3 color=albedo*diffuse*1.25;
- color=lerp(color,albedo*(.24+.25*incidence),limb*.55*day);
+ color=lerp(color,albedo*(.24+.25*incidence),limb*.68*day);
  // The hot surface is hidden: no lava emission or artificial night glow.
  float audio=movement>0?reaction*saturate(energy)*.025:0;
  color=(color+haze*.35)*(1+audio);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(VolturaWorlds VERSION 0.6.18 LANGUAGES CXX RC)
+project(VolturaWorlds VERSION 0.7.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -47,9 +47,6 @@ function(shader NAME ENTRY PROFILE)
   endif()
   if(NAME STREQUAL "fluid_multigrid")
     list(APPEND EXTRA_SHADER_DEPS "shaders/fluid.hlsl" "shaders/smoke_transport.hlsli" "shaders/smoke_lighting.hlsli" "shaders/smoke_sources.hlsli" "shaders/smoke_half.hlsli")
-  endif()
-  if(NAME STREQUAL "aurora")
-    list(APPEND EXTRA_SHADER_DEPS "shaders/aurora_volume.hlsli")
   endif()
   if(NAME MATCHES "^(earth|mars|moon|jupiter|mercury|venus|uranus|neptune|pluto)_space$")
     list(APPEND EXTRA_SHADER_DEPS "shaders/planet_sky.hlsli")
@@ -202,16 +199,32 @@ shader(post PS ps_6_0)
 shader(bloom PS ps_6_0)
 shader(bloom_aligned PSAligned ps_6_0 bloom)
 shader(video PS ps_6_0)
+# Only package outputs produced by this shader graph, even in an incremental build.
+set(SHADER_PACKAGE "")
+foreach(BYTECODE IN LISTS SHADER_OUTPUTS)
+  get_filename_component(BASENAME "${BYTECODE}" NAME)
+  # NSIS on Windows expects native separators when resolving File directives.
+  file(TO_NATIVE_PATH "../build/Release/shaders/${BASENAME}" INSTALL_SHADER)
+  string(APPEND SHADER_PACKAGE "File \"${INSTALL_SHADER}\"\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/package-shaders.nsh" CONTENT "${SHADER_PACKAGE}")
 # Refresh runtime bytecode even when only HLSL changed and the executable did
 # not relink (the executable's POST_BUILD copy alone cannot cover that case).
 add_custom_target(worlds_shaders ALL
-  COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${SHADER_DIR}" "${CMAKE_BINARY_DIR}/$<CONFIG>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/$<CONFIG>/shaders"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SHADER_OUTPUTS} "${CMAKE_BINARY_DIR}/$<CONFIG>/shaders"
   DEPENDS ${SHADER_OUTPUTS})
 add_library(worlds_core STATIC src/settings.cpp src/output.cpp src/package.cpp src/presets.cpp src/policy.cpp)
 target_include_directories(worlds_core PUBLIC src "${DEPS}/json")
 target_compile_definitions(worlds_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(worlds_core PUBLIC dxgi shell32 ole32 bcrypt windowscodecs)
-add_executable(VolturaWorlds WIN32 src/updates.cpp src/main.cpp src/desktop.cpp src/renderer.cpp src/gpu_context.cpp src/body_statistics_renderer.cpp src/smoke_atlas_renderer.cpp src/smoke_pressure_renderer.cpp src/audio.cpp src/video.cpp src/import_ui.cpp src/app.rc)
+# Generate compact native thumbnails from the same curated gallery posters.
+file(GLOB POSTERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/site/assets/*.jpg")
+set(THUMBNAILS "${CMAKE_BINARY_DIR}/gallery/thumbnails.rc")
+add_custom_command(OUTPUT "${THUMBNAILS}"
+  COMMAND pwsh -NoProfile -File "${CMAKE_SOURCE_DIR}/scripts/build-thumbnails.ps1" -Destination "${THUMBNAILS}"
+  DEPENDS ${POSTERS} scripts/build-thumbnails.ps1 VERBATIM)
+add_executable(VolturaWorlds WIN32 "${THUMBNAILS}" src/gallery.cpp src/updates.cpp src/main.cpp src/desktop.cpp src/renderer.cpp src/gpu_context.cpp src/body_statistics_renderer.cpp src/smoke_atlas_renderer.cpp src/smoke_pressure_renderer.cpp src/audio.cpp src/video.cpp src/import_ui.cpp src/app.rc)
 target_link_options(VolturaWorlds PRIVATE /MANIFEST:NO)
 target_include_directories(VolturaWorlds BEFORE PRIVATE "${DEPS}/agility/build/native/include")
 target_link_libraries(VolturaWorlds PRIVATE worlds_core d3d12 dxgi dxguid d3dcompiler dcomp dwmapi comctl32 wtsapi32 avrt winmm mfplat mfreadwrite mfuuid d3d11 shlwapi psapi uxtheme gdiplus)

@@ -5,7 +5,7 @@
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float aspect=resolution.x/resolution.y;
  float2 p=(uv-.5)*float2(aspect,1);
- float t=time*movement*(.25+.75*flow);
+ float t=time*movement*.25+.75*flowClock();
  float moving=saturate(movement*100);
  float audio=moving*reaction*saturate(energy*.65+bass*.25+mid*.1);
  float quality=saturate(spare0.x*.5);
@@ -34,8 +34,10 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
   float3 base=lerp(colorA(),colorB(),id);
   float fold=saturate(1-abs(v-(twist*.52)));
   float3 satin=base*(.30+.72*face+.28*v*twist);
+  float thread=sin(v*43.+twist*2.+phase*.3)*(1.-smoothstep(.017,.068,aa));
+  satin*=1.+.065*thread*detail;
   satin+=lerp(base,float3(.65,.78,1),.22)*pow(fold,14)*(.45+.7*face);
-  c=lerp(c,satin,opacity);
+  c=lerp(c,satin,opacity*(.92+.08*fold));
   // A pixel-filtered crest remains fine at all resolutions and detail levels.
   float crest=1-smoothstep(aa*.45,aa*1.6,abs(v+.92*twist));
   c+=lerp(base,float3(.6,.72,.9),.25)*crest*(.035+.035*detail)*longitudinal;

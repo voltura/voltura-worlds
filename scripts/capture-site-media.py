@@ -1,11 +1,12 @@
 """Record the actual native renderer at its original 30 fps for the product site.
 
 Development prerequisites: Pillow and imageio-ffmpeg (or the local .deps/python).
-Frames stay in ignored artifacts/; only encoded clips and posters go in site/.
+Frames use temporary folders in artifacts/. Only encoded clips and posters go in site/.
 """
 from pathlib import Path
 import argparse
 import subprocess
+import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 SCENES = ('aurora', 'orbit', 'smoke', 'bloom', 'silk', 'eclipse',
           'lattice', 'drift', 'contour', 'plastic_metal', 'ripples',
-          'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'moon', 'pluto', 'sun', 'forest_water', 'tropical_paradise', 'tropical_island', 'solar_system_journey')
+          'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'moon', 'pluto', 'sun', 'forest_water', 'tropical_paradise', 'tropical_island', 'swedish_christmas', 'solar_system_journey')
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--scenes', nargs='+', choices=SCENES, default=list(SCENES),
                     help='Capture only these Worlds, retaining existing media for the others.')
@@ -26,12 +27,15 @@ options = parser.parse_args()
 destination = ROOT / 'site/assets'
 destination.mkdir(parents=True, exist_ok=True)
 for scene in (() if options.social_only else options.scenes):
-    folder = ROOT / 'artifacts/site-media' / scene
+    (ROOT / 'artifacts').mkdir(exist_ok=True)
+    capture = tempfile.TemporaryDirectory(prefix=scene+'-', dir=ROOT/'artifacts')
+    folder = Path(capture.name)
+    width, height = (1280,720) if scene == 'swedish_christmas' else (1600,900)
     subprocess.run([
         sys.executable, str(ROOT / 'scripts/run-private-desktop.py'), '--',
         str(ROOT / 'build/Release/VolturaWorlds.exe'),
         '--capture-dir', str(folder), '--scene', scene,
-        '--width', '1600', '--height', '900',
+        '--width', str(width), '--height', str(height),
         '--frames', '1' if scene == 'solar_system_journey' else '180', '--record', '240',
         *(['--start-time', '294'] if scene == 'solar_system_journey' else []),
     ], check=True)
@@ -44,7 +48,8 @@ for scene in (() if options.social_only else options.scenes):
     poster = 'frame-00150.png' if scene == 'solar_system_journey' else 'frame-00120.png'
     with Image.open(folder / poster) as picture:
         picture.convert('RGB').save(destination / f'{scene}.jpg', quality=90)
-    print(f'Captured {scene}: 8 seconds, 1600 x 900, native 30 fps.', flush=True)
+    capture.cleanup()
+    print(f'Captured {scene}: 8 seconds, {width} x {height}, native 30 fps.', flush=True)
 
 # Social cards use the same native frames as the public recordings.
 missing = [scene for scene in SCENES if not (destination / f'{scene}.jpg').exists()]

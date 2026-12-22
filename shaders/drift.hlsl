@@ -8,7 +8,7 @@ float3 driftTint(float value) {
 }
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float2 p=(pixel.xy-resolution*.5)/resolution.y;
- float t=time*movement*(.3+.7*flow);
+ float t=time*movement*.3+.7*flowClock();
  float audio=saturate(reaction*(.55*energy+.3*bass+.15*treble))*step(.0001,movement);
  float3 c=float3(.0025,.008,.015)+driftTint(.1)*.006;
  int layers=spare0.x<.5?2:spare0.x<1.5?3:4;
@@ -30,12 +30,14 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
    delta.x*=.78;
    // Near organisms are larger and softer; the distant population stays fine.
    float radius=lerp(.15,.055,saturate((detail+z*.45)*.4));
+   radius*=.8+.42*h;
    float footprint=(13.+z*8.)/resolution.y;
    float width2=max(radius*radius,footprint*footprint*.3);
    float profile=exp(-dot(delta,delta)/width2);
    float presence=1-smoothstep(concentration-.035,concentration+.035,h);
    float pulse=.78+.22*sin(t*(.29+h*.32)+h*19.);
-   float intensity=(.7+.7*h)*(1-z*.16)*(1+audio*(.5+z*.1));
+   float shoal=.88+.16*sin(id.x*.45+id.y*.31+t*.07+z);
+   float intensity=shoal*(.7+.7*h)*(1-z*.16)*(1+audio*(.5+z*.1));
    c+=driftTint(hash(float3(id,131.+z)))*profile*presence*pulse*intensity;
   }
  }

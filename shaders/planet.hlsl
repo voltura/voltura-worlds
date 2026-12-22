@@ -32,7 +32,7 @@ float4 PS(float4 pixel:SV_POSITION,float3 world:TEXCOORD0,float3 normal:TEXCOORD
  float lit=saturate(dot(n,light)),rim=pow(1-saturate(dot(n,view)),3);
  if(pass>6.5){
   clip(dot(n,view));
-  float2 cloudUV=cloudCoordinate(float2(uv.x+.16+time*.00015*movement,uv.y));
+  float2 cloudUV=cloudCoordinate(float2(uv.x+.16+flowClock()*.00015,uv.y));
   float2 cloudDx=cloudGradient(ddx(cloudUV)),cloudDy=cloudGradient(ddy(cloudUV));
   float coverage=smoothstep(.045,.70,cloudMap.SampleGrad(planetSampler,cloudUV,cloudDx,cloudDy).r);
   float3 dx=ddx(world),dy=ddy(world),r1=cross(dy,n),r2=cross(n,dx);
@@ -123,7 +123,11 @@ float4 PS(float4 pixel:SV_POSITION,float3 world:TEXCOORD0,float3 normal:TEXCOORD
   if(pass>5.5)rock=lerp(float3(.018,.020,.024),float3(.14,.12,.10),rough)*(.62+grain*.38);
   if(pass>4.5&&pass<5.5)rock=lerp(float3(.07,.08,.10),float3(.48,.38,.24),rough);
   float focus=saturate(1.8*max(0,1/max(.01,3.45-world.z)-1/2.15));
-  return float4(tone(rock*(lit*3+.018)),focus);
+  float relief=saturate(dot(rockNormal,view));
+  float glimmer=pow(saturate(dot(rockNormal,normalize(view+light))),18.);
+  rock*=1.+detail*(rough-.5)*.24;
+  float3 mineral=lerp(rock,rock.bgr,.13*grain*turbulence);
+  return float4(tone(mineral*(lit*3+.014+.008*relief)+glimmer*lit*.04),focus);
  }
  if(pass>.5){
   float3 rel=world-float3(.72,.02,0);
@@ -142,7 +146,7 @@ float4 PS(float4 pixel:SV_POSITION,float3 world:TEXCOORD0,float3 normal:TEXCOORD
   float dust=lerp(.5,noise(grainPosition),1-smoothstep(.35,1.2,grainFootprint));
   float3 radiance=albedo*(float3(1,.86,.65)*scattering*phase*1.15*shadow+float3(.018,.032,.052)*alpha);
   float sunward=smoothstep(-.4,.85,dot(normalize(rel),light));
-  radiance*=(.85+.3*dust)*lerp(.35,1,sunward*sunward);
+  radiance*=(.75+.1*density+.3*dust)*lerp(.35,1,sunward*sunward);
   // RGB is unpremultiplied for the shared alpha-blend pipeline.
   return float4(tone(radiance/max(alpha,.0001)),alpha);
  }
@@ -156,7 +160,7 @@ float4 PS(float4 pixel:SV_POSITION,float3 world:TEXCOORD0,float3 normal:TEXCOORD
  shadowPoint.xy=float2(shadowPoint.x*cos(roll)+shadowPoint.y*sin(roll),-shadowPoint.x*sin(roll)+shadowPoint.y*cos(roll));
  shadowPoint.xz=float2(shadowPoint.x*cos(rotation)-shadowPoint.z*sin(rotation),shadowPoint.x*sin(rotation)+shadowPoint.z*cos(rotation));
  shadowPoint=normalize(shadowPoint);
- float2 shadowUV=float2(atan2(shadowPoint.z,shadowPoint.x)/6.283185+.16+time*.00015*movement,acos(clamp(shadowPoint.y,-1,1))/3.141593);
+ float2 shadowUV=float2(atan2(shadowPoint.z,shadowPoint.x)/6.283185+.16+flowClock()*.00015,acos(clamp(shadowPoint.y,-1,1))/3.141593);
  shadowUV=cloudCoordinate(shadowUV);
  float shadowCloud=smoothstep(.04,.7,cloudMap.SampleGrad(planetSampler,shadowUV,cloudGradient(ddx(shadowUV)),cloudGradient(ddy(shadowUV))).r);
  float3 base=surface*lerp(float3(.65,1.12,.65),float3(1,1,1),land);
@@ -169,7 +173,8 @@ float4 PS(float4 pixel:SV_POSITION,float3 world:TEXCOORD0,float3 normal:TEXCOORD
  float3 ambient=float3(.002,.005,.010)+float3(.018,.042,.068)*fill;
  float3 c=base*(max(ndl,0)*3.7*sunColor*ringLight*(1-shadowCloud*.65)+ambient)+spec*day*ringLight+float3(1,.42,.08)*city;
  float3 rimColor=lerp(float3(.006,.065,.11),float3(.7,.35,.09),pow(saturate(ndl),5));
- c+=rimColor*rim*(max(ndl,0)+.015)*1.5;
+ c+=rimColor*rim*(max(ndl,0)+.015)*(1.56+.12*energy*reaction);
+ if(palette>.5)c*=palette<1.5?float3(.86,1.08,1.04):palette<2.5?float3(1.13,.97,.85):float3(.96,1.,1.12);
  return float4(tone(c),0);
 }
 

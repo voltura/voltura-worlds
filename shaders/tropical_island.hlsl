@@ -45,7 +45,7 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
 #else
   float audio=saturate(reaction*(energy*.6+bass*.4))*step(.0001,movement)*step(.0001,flow);
   float strength=turbulence*(1.+audio*.18);
-  float3 coast=coastRender(p,t*flow,strength);
+  float3 coast=coastRender(p,flowClock(),strength);
 #endif
   // Shadows remain coupled to the palm gust on dry sand.
   float dry=islandDrySand(p);

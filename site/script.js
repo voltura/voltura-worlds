@@ -18,7 +18,7 @@
     mars: ['15', 'Mars', 'Red deserts. A different horizon.'],
     jupiter: ['16', 'Jupiter', 'Cloud belts. A storm that keeps turning.'],
     saturn: ['17', 'Saturn', 'Golden light. Rings full of detail.'],
-    uranus: ['18', 'Uranus', 'A bright polar cap and delicate rings, inspired by Webb’s infrared view.', '0.6.18'],
+    uranus: ['18', 'Uranus', 'A bright polar cap and delicate rings, inspired by Webb’s infrared view.'],
     neptune: ['19', 'Neptune', 'Blue winds. White clouds. A distant storm.'],
     moon: ['20', 'Moon', 'Cratered light. A tour of the near and far sides.'],
     pluto: ['21', 'Pluto', 'A bright heart. At the edge of the familiar.'],
@@ -26,38 +26,49 @@
     forest_water: ['23', 'Forest Water', 'Woodland reflections. Ripples beneath drifting leaves.'],
     tropical_paradise: ['24', 'Tropical Paradise', 'Jungle shade. Falling water. A turquoise escape.'],
     tropical_island: ['25', 'Tropical Island', 'A sunlit beach. Turquoise waves. Palms in the breeze.'],
-    solar_system_journey: ['26', 'Solar System Journey', 'One continuous journey. Eleven celestial bodies. Discover each on arrival.', '0.6.18'],
-    swedish_christmas: ['27', 'Swedish Christmas', 'Snow glitters outside the cottage. Enable Follow local time in the app to sync the lighting with your Windows clock.', '0.6.14-glints']
+    solar_system_journey: ['26', 'Solar System Journey', 'One continuous journey. Eleven celestial bodies. Discover each on arrival.'],
+    swedish_christmas: ['27', 'Swedish Christmas', 'Snow glitters outside the cottage. Enable Follow local time in the app to sync the lighting with your Windows clock.']
   };
+  const revision = '0.7.0';
   const video = document.querySelector('#world-video');
   const toggle = document.querySelector('#play-toggle');
   const cinema = document.querySelector('.cinema');
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let wantsMotion = !reducedMotion.matches;
+  let wantsMotion = true;
   let inView = false;
   let selected = 'earth';
   const syncButton = () => {
-    const label = video.paused ? 'Play animation' : 'Pause animation';
+    const label = video.error ? 'Retry animation' : video.paused ? 'Play animation' : 'Pause animation';
     toggle.textContent = label + (video.paused ? ' ▷' : ' Ⅱ');
     toggle.setAttribute('aria-label', label);
   };
   const play = () => { if (wantsMotion && inView && !document.hidden) video.play().catch(syncButton); };
   video.addEventListener('play', syncButton);
   video.addEventListener('pause', syncButton);
-  video.addEventListener('error', () => {
-    toggle.textContent = 'Retry animation ▷';
-    toggle.setAttribute('aria-label', 'Retry animation');
-  });
+  video.addEventListener('error', syncButton);
   toggle.addEventListener('click', () => {
-    wantsMotion = video.paused;
+    wantsMotion = !!video.error || video.paused;
     if (wantsMotion) { if (video.error) video.load(); play(); } else video.pause();
   });
-  document.querySelectorAll('[data-world]').forEach(button => {
+  const tiles = [...document.querySelectorAll('[data-world]')];
+  const filters = document.querySelector('.scene-filters');
+  const nature = new Set(['aurora','forest_water','tropical_island','tropical_paradise','swedish_christmas']);
+  const space = new Set(['orbit','mercury','venus','earth','mars','jupiter','saturn','uranus','neptune','moon','pluto','sun','solar_system_journey']);
+  const groupOf = key => nature.has(key) ? 'nature' : space.has(key) ? 'space' : 'abstract';
+  filters.hidden = false;
+  filters.querySelectorAll('button').forEach(filter => {
+    filter.addEventListener('click', () => {
+      const group = filter.dataset.group;
+      filters.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed',String(item === filter)));
+      tiles.forEach(tile => { tile.hidden = group !== 'all' && groupOf(tile.dataset.world) !== group; });
+      if (group !== 'all' && groupOf(selected) !== group) tiles.find(tile => !tile.hidden)?.click();
+    });
+  });
+  tiles.forEach(button => {
     button.addEventListener('click', () => {
       const name = button.dataset.world;
       if (name === selected) return;
       selected = name;
-      const [number, title, description, revision = '0.5.0'] = scenes[name];
+      const [number, title, description] = scenes[name];
       document.querySelectorAll('[data-world]').forEach(item => {
         const active = item === button;
         item.classList.toggle('active', active);
@@ -70,8 +81,8 @@
       video.pause();
       video.poster = `assets/${name}.jpg?v=${revision}`;
       video.setAttribute('aria-label', `${title}: native animated wallpaper`);
-      video.querySelector('source').src = `assets/${name}.mp4?v=${revision}`;
-      video.load();
+      video.src = `assets/${name}.mp4?v=${revision}`;
+      syncButton();
       play();
     });
   });
@@ -85,7 +96,7 @@
     expand.setAttribute('aria-label', document.fullscreenElement ? 'Exit fullscreen' : 'View animation fullscreen');
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) video.pause(); else play(); });
-  reducedMotion.addEventListener('change', () => { wantsMotion = !reducedMotion.matches; if (wantsMotion) play(); else video.pause(); });
+
   new IntersectionObserver(entries => {
     inView = entries[0].isIntersecting;
     if (inView) play(); else video.pause();

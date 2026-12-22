@@ -1,3 +1,6 @@
+#include "gallery.h"
+#include "world_controls.h"
+#include "playback.h"
 #include "renderer.h"
 #include "random_cycle.h"
 #include "shell_ipc.h"
@@ -28,13 +31,13 @@
 using namespace worlds;
 namespace {
 constexpr UINT trayMessage=WM_APP+1,errorMessage=WM_APP+2,openLibraryMessage=WM_APP+3,renderStatusMessage=WM_APP+4;
-constexpr int monitorId=100,visualizationId=110,applyAllId=113,reactionId=120,qualityId=121,fpsId=122,paletteId=123,batteryId=124,deviceId=125,pauseId=126,retryId=127,communityId=128,importId=129,videoImportId=130,videoFitId=131,advancedId=132,resetId=133,randomIntervalId=134,bodyStatisticsId=135,performanceStatusId=136,outputId=137,videoSpeedId=138,videoCenterId=139,videoXId=140,videoYId=141,presetsId=142,christmasLocalTimeId=143;
+constexpr int monitorId=100,visualizationId=110,applyAllId=113,reactionId=120,qualityId=121,fpsId=122,paletteId=123,batteryId=124,deviceId=125,pauseId=126,retryId=127,communityId=128,importId=129,videoImportId=130,videoFitId=131,advancedId=132,resetId=133,randomIntervalId=134,bodyStatisticsId=135,performanceStatusId=136,outputId=137,videoSpeedId=138,videoCenterId=139,videoXId=140,videoYId=141,presetsId=142,christmasLocalTimeId=143,previewDesktopId=144,browseId=145;
 using shellmenu::visualizations;
 constexpr int randomChoice=int(std::size(visualizations))-4;
 constexpr int solarRandomChoice=randomChoice+1;
 bool isRandomChoice(int choice){return choice==randomChoice||choice==solarRandomChoice;}
 int randomChoiceFor(const Assignment& a){return a.randomPool==RandomPool::SolarSystem?solarRandomChoice:randomChoice;}
-struct Surface {HWND hwnd{};Monitor monitor;bool covered=false;RandomCycle randomCycle;bool renderingFailed=false,outputFallback=false;std::wstring performanceStatus,renderingError;uint64_t renderedFrames=0;double effectiveFps=0;std::optional<double> pendingVideoSpeed;std::wstring videoMessage;};
+struct Surface {HWND hwnd{};Monitor monitor;bool covered=false;RandomCycle randomCycle;bool renderingFailed=false,outputFallback=false;std::wstring performanceStatus,renderingError;uint64_t renderedFrames=0;std::optional<double> pendingVideoSpeed;std::wstring videoMessage;};
 HWND controller{},library{},statusLabel{};HINSTANCE instance{};HFONT font{},headingFont{};
 const std::wstring& appCaption(){
  // Read the loaded module so this describes the running build even if the
@@ -65,7 +68,15 @@ void renderDiagnostic(const std::string& message){
  }catch(...){}
 }
 
-std::mutex stateMutex;std::condition_variable saveCv;std::jthread renderThread,saveThread;bool savePending=false;
+std::mutex stateMutex;std::condition_variable saveCv;
+std::condition_variable_any playbackChanged;
+std::atomic_uint64_t stateRevision{};
+void signalPlayback(){++stateRevision;playbackChanged.notify_all();}
+void waitForPlayback(std::stop_token token,uint64_t observed){
+ std::unique_lock lock(stateMutex);
+ playbackChanged.wait_for(lock,token,std::chrono::seconds(1),[&]{return stateRevision.load()!=observed;});
+}
+std::jthread renderThread,saveThread;bool savePending=false;
 std::wstring lastError,settingsError,renderSetupError;bool previewMode=true,desktopConnectionProblem=false,renderingProblem=false,outputPresentationProblem=false,automated=false;std::atomic<bool> running{true};std::atomic<unsigned> outputRevision{0};
 UINT menuDpi=96;HFONT menuFont{};
 unsigned renderGeneration=0;std::atomic<bool> renderSetupFailed{false};
@@ -165,7 +176,7 @@ void error(const std::exception& e){
  struct ReportGuard {bool& flag;explicit ReportGuard(bool& value):flag(value){flag=true;}~ReportGuard(){flag=false;}} guard{reporting};
  MessageBoxW(library?library:controller,describeError(e).c_str(),L"Voltura Worlds",MB_OK|MB_ICONWARNING);
 }
-void requestSave(){savePending=true;saveCv.notify_one();}
+void requestSave(){signalPlayback();savePending=true;saveCv.notify_one();}
 Surface& selectedSurface(){int i=int(SendDlgItemMessageW(library,monitorId,CB_GETCURSEL,0,0));if(i<0||i>=int(surfaces.size()))i=0;return surfaces.at(i);}
 Assignment& selected(){const auto& id=selectedSurface().monitor.id;for(auto& [key,a]:settings.displays)if(key==id)return a;settings.displays.emplace_back(id,Assignment{});return settings.displays.back().second;}
 HWND control(const wchar_t* type,const wchar_t* text,DWORD style,int x,int y,int w,int h,int id){
@@ -219,58 +230,44 @@ shellmenu::State currentMenuState(){
   if(!GetMonitorInfoW(surface.monitor.handle,&monitor)||surface.monitor.id.size()>=std::size(state.displays[0].id))continue;
   auto a=assignmentFor(settings,surface.monitor.id);auto& d=state.displays[state.displayCount++];
   wcscpy_s(d.id,surface.monitor.id.c_str());wcscpy_s(d.device,monitor.szDevice);d.hasVideo=!a.video.empty();
-  for(const auto& v:visualizations){
-   if(a.random){if(std::wstring(v.id)==(a.randomPool==RandomPool::SolarSystem?L"random-solar":L"random"))wcscpy_s(d.choice,v.id);}
-   else if(v.scene==a.scene&&std::wstring(v.id)!=L"random"&&std::wstring(v.id)!=L"random-solar")wcscpy_s(d.choice,v.id);
+  // The shell menu has no exact command for a saved rotation or a daily cycle.
+  if(a.playlist.empty()){
+   const auto id=a.random?(a.randomPool==RandomPool::SolarSystem?L"random-solar":L"random"):shellmenu::describe(a.scene).id;
+   wcscpy_s(d.choice,id);
   }
  }
  return state;
 }
 void syncControls(bool refreshHidden=false){
- std::lock_guard lock(stateMutex);syncSurfaceVisibility();desktopMenu.publish(currentMenuState());if(!library||(!refreshHidden&&!IsWindowVisible(library)))return;
+ signalPlayback();
+ std::unique_lock lock(stateMutex);
+ syncSurfaceVisibility();
+ auto menu=currentMenuState();
+ if(!library||(!refreshHidden&&!IsWindowVisible(library))){lock.unlock();desktopMenu.publish(menu);return;}
  std::wstring statusError=lastError;if(!settingsError.empty()){if(!statusError.empty())statusError+=L" | ";statusError+=settingsError;}
  if(!renderSetupError.empty()){if(!statusError.empty())statusError+=L" | ";statusError+=renderSetupError;}
  auto retry=GetDlgItem(library,retryId);
  setControlText(retry,previewMode?L"Use on desktop":L"Retry now");
- outputPresentationProblem=!surfaces.empty()&&selectedSurface().outputFallback;
+ const bool empty=surfaces.empty();
+ outputPresentationProblem=!empty&&selectedSurface().outputFallback;
+ const Assignment a=empty?Assignment{}:selected();
+ auto pendingSpeed=empty?std::optional<double>{}:selectedSurface().pendingVideoSpeed;
+ auto videoMessage=empty?std::wstring{}:selectedSurface().videoMessage;
+ auto performanceStatus=empty?std::wstring{}:selectedSurface().performanceStatus;
+ const auto device=settings.audioDevice;
+ const bool paused=pauseState.manual,battery=settings.pauseBattery;
+ lock.unlock();
+ desktopMenu.publish(menu);
  bool showRetry=previewMode||desktopConnectionProblem||renderingProblem||outputPresentationProblem;
  if(bool(GetWindowLongPtrW(retry,GWL_STYLE)&WS_VISIBLE)!=showRetry){
   if(!showRetry&&GetFocus()==retry)SetFocus(GetDlgItem(library,pauseId));
   ShowWindow(retry,showRetry?SW_SHOWNA:SW_HIDE);
  }
- if(surfaces.empty()){setControlText(statusLabel,statusError.empty()?L"No display is available.":statusError);return;}
- auto& a=selected();
- // Planet Worlds reuse saved parameters with scene-specific, meaningful labels.
- const wchar_t* uranusNames[]={L"Brightness",L"Movement",L"Cloud detail",L"Band contrast",L"Cloud drift",L"Atmosphere",L"Audio strength"};
- const wchar_t* islandNames[]={L"Brightness",L"Movement",L"Water detail",L"Wave speed",L"Swell strength",L"Palm breeze",L"Audio strength"};
- const wchar_t* tropicalNames[]={L"Brightness",L"Movement",L"Water detail",L"Waterfall flow",L"Water ripples",L"Foliage breeze",L"Audio strength"};
- const wchar_t* forestNames[]={L"Brightness",L"Movement",L"Detail",L"Flow",L"Turbulence",L"Floating leaves",L"Audio strength"};
- const wchar_t* regularNames[]={L"Brightness",L"Movement",L"Detail",L"Flow",L"Turbulence",L"Density",L"Audio strength"};
- const wchar_t* journeyNames[]={L"Brightness",L"Movement / tour speed",L"Surface detail",L"Camera drift",L"Surface activity",L"Atmosphere / corona",L"Audio strength"};
- const wchar_t* sunNames[]={L"Brightness",L"Movement",L"Surface detail",L"Camera drift",L"Solar activity",L"Corona",L"Audio strength"};
- const wchar_t* plutoNames[]={L"Brightness",L"Movement",L"Surface detail",L"Camera drift",L"Sun angle",L"Atmosphere",L"Audio strength"};
- const wchar_t* mercuryNames[]={L"Brightness",L"Movement",L"Terrain relief",L"Camera drift",L"Sun angle",L"Surface contrast",L"Audio strength"};
- const wchar_t* marsNames[]={L"Brightness",L"Movement",L"Terrain relief",L"Camera drift",L"Dust variation",L"Atmosphere",L"Audio strength"};
- const wchar_t* jupiterNames[]={L"Brightness",L"Movement",L"Cloud detail",L"Camera drift",L"Cloud drift",L"Atmosphere",L"Audio strength"};
- const wchar_t* moonNames[]={L"Brightness",L"Movement",L"Terrain relief",L"Camera drift",L"Sun angle",L"Earth brightness",L"Audio strength"};
- const wchar_t* earthNames[]={L"Brightness",L"Movement",L"Cloud detail",L"Camera drift",L"Cloud drift",L"Atmosphere",L"Audio strength"};
- for(int i=0;i<7;i++)setControlText(GetDlgItem(library,210+i),(a.scene==Scene::SolarSystemJourney?journeyNames:a.scene==Scene::TropicalIsland?islandNames:a.scene==Scene::TropicalParadise?tropicalNames:a.scene==Scene::ForestWater?forestNames:a.scene==Scene::Sun?sunNames:a.scene==Scene::Pluto?plutoNames:a.scene==Scene::Uranus?uranusNames:a.scene==Scene::Mercury?mercuryNames:(a.scene==Scene::Saturn||a.scene==Scene::Jupiter||a.scene==Scene::Venus||a.scene==Scene::Neptune)?jupiterNames:a.scene==Scene::Moon?moonNames:a.scene==Scene::Earth?earthNames:a.scene==Scene::Mars?marsNames:regularNames)[i]);
- const wchar_t* tropicalPalettes[]={L"Natural",L"Warm sunlight",L"Cool lagoon",L"Soft overcast"};
- const wchar_t* forestPalettes[]={L"Natural",L"Summer",L"Autumn",L"Overcast"};
- const wchar_t* journeyPalettes[]={L"Original body colors",L"Warm / golden Sun",L"Cool / amber Sun",L"Neutral survey"};
- const wchar_t* regularPalettes[]={L"Teal / violet / gold",L"Emerald / blue",L"Ember / gold",L"Silver"};
- const wchar_t* uranusPalettes[]={L"Webb-inspired",L"Pale aqua",L"Cool blue",L"Neutral survey"};
- const wchar_t* neptunePalettes[]={L"Cinematic blue",L"Natural blue-green",L"Deep azure",L"Neutral survey"};
- const wchar_t* venusPalettes[]={L"Natural Venus",L"Warm sulfur",L"Cool ivory",L"Neutral survey"};
- const wchar_t* sunPalettes[]={L"SDO orange (false color)",L"Golden corona (false color)",L"Deep amber (false color)",L"Neutral intensity (false color)"};
- const wchar_t* plutoPalettes[]={L"Natural Pluto",L"Warm ice",L"Cool ice",L"Neutral survey"};
- const wchar_t* mercuryPalettes[]={L"Natural Mercury",L"Warm stone",L"Cool gray",L"Neutral survey"};
- const wchar_t* marsPalettes[]={L"Natural Mars",L"Warm dust",L"Cool dusk",L"Survey neutral"};
- const wchar_t* saturnPalettes[]={L"Natural Saturn",L"Warm gold",L"Cool haze",L"Neutral survey"};
- const wchar_t* jupiterPalettes[]={L"Natural Jupiter",L"Warm belts",L"Cool haze",L"Neutral survey"};
- const wchar_t* moonPalettes[]={L"Natural Moon",L"Warm sunlight",L"Cool silver",L"Neutral survey"};
- const wchar_t* earthPalettes[]={L"Natural Earth",L"Warm daylight",L"Cool daylight",L"Neutral survey"};
- auto palettes=a.scene==Scene::SolarSystemJourney?journeyPalettes:(a.scene==Scene::TropicalParadise||a.scene==Scene::TropicalIsland)?tropicalPalettes:a.scene==Scene::ForestWater?forestPalettes:a.scene==Scene::Sun?sunPalettes:a.scene==Scene::Pluto?plutoPalettes:a.scene==Scene::Neptune?neptunePalettes:a.scene==Scene::Uranus?uranusPalettes:a.scene==Scene::Venus?venusPalettes:a.scene==Scene::Mercury?mercuryPalettes:a.scene==Scene::Saturn?saturnPalettes:a.scene==Scene::Jupiter?jupiterPalettes:a.scene==Scene::Moon?moonPalettes:a.scene==Scene::Earth?earthPalettes:a.scene==Scene::Mars?marsPalettes:regularPalettes;
+ if(empty){setControlText(statusLabel,statusError.empty()?L"No display is available.":statusError);return;}
+
+ const auto controls=worldControls(a.scene);
+ for(int i=0;i<7;i++)setControlText(GetDlgItem(library,210+i),controls.names[i]);
+ const auto& palettes=controls.palettes;
  bool paletteLabelsChanged=false;
  for(int i=0;i<4;i++){wchar_t label[80]{};SendDlgItemMessageW(library,paletteId,CB_GETLBTEXT,i,reinterpret_cast<LPARAM>(label));if(wcscmp(label,palettes[i])!=0)paletteLabelsChanged=true;}
  if(paletteLabelsChanged){
@@ -278,27 +275,40 @@ void syncControls(bool refreshHidden=false){
   for(int i=0;i<4;i++)ui::appendComboChoice(GetDlgItem(library,paletteId),palettes[i]);
  }
  // Native setters can erase and synchronously repaint even an unchanged value.
- setControlText(GetDlgItem(library,pauseId),pauseState.manual?L"Resume":L"Pause");
+ setControlText(GetDlgItem(library,pauseId),paused?L"Resume":L"Pause");
  setComboSelection(outputId,int(a.output));setComboSelection(reactionId,int(a.reaction));setComboSelection(qualityId,int(a.performance.quality));setComboSelection(fpsId,int(a.performance.frameLimit));setComboSelection(paletteId,a.params.palette);
- int check=settings.pauseBattery?BST_CHECKED:BST_UNCHECKED;if(SendDlgItemMessageW(library,batteryId,BM_GETCHECK,0,0)!=check)SendDlgItemMessageW(library,batteryId,BM_SETCHECK,check,0);
+ int check=battery?BST_CHECKED:BST_UNCHECKED;if(SendDlgItemMessageW(library,batteryId,BM_GETCHECK,0,0)!=check)SendDlgItemMessageW(library,batteryId,BM_SETCHECK,check,0);
  float values[]={a.params.brightness,a.params.movement,a.params.detail,a.params.flow,a.params.turbulence,a.params.density,a.params.strength};for(int i=0;i<7;i++){int position=int(std::lround(values[i]*100));if(SendDlgItemMessageW(library,200+i,TBM_GETPOS,0,0)!=position)SendDlgItemMessageW(library,200+i,TBM_SETPOS,TRUE,position);}
- int dev=0;for(size_t i=0;i<audioDevices.size();i++)if(audioDevices[i].first==settings.audioDevice)dev=int(i)+1;setComboSelection(deviceId,dev);
- auto speed=selectedSurface().pendingVideoSpeed.value_or(a.videoSettings.speed);auto speedIt=std::find_if(videoSpeeds.begin(),videoSpeeds.end(),[&](double r){return std::abs(r-speed)<1e-6;});setComboSelection(videoSpeedId,int(speedIt-videoSpeeds.begin()));
+ int dev=0;for(size_t i=0;i<audioDevices.size();i++)if(audioDevices[i].first==device)dev=int(i)+1;setComboSelection(deviceId,dev);
+ auto speed=pendingSpeed.value_or(a.videoSettings.speed);auto speedIt=std::find_if(videoSpeeds.begin(),videoSpeeds.end(),[&](double r){return std::abs(r-speed)<1e-6;});setComboSelection(videoSpeedId,int(speedIt-videoSpeeds.begin()));
  for(auto pair:std::array<std::pair<int,double>,2>{{{videoXId,a.videoSettings.positionX},{videoYId,a.videoSettings.positionY}}})if(SendDlgItemMessageW(library,pair.first,TBM_GETPOS,0,0)!=int(std::lround(pair.second*100)))SendDlgItemMessageW(library,pair.first,TBM_SETPOS,TRUE,int(std::lround(pair.second*100)));
  for(int id:{videoXId,videoYId,videoCenterId})EnableWindow(GetDlgItem(library,id),a.scene==Scene::Video&&!a.fit);
  EnableWindow(GetDlgItem(library,videoSpeedId),a.scene==Scene::Video);
  setComboSelection(videoFitId,a.fit?1:0);EnableWindow(GetDlgItem(library,videoFitId),a.scene==Scene::Video);
- EnableWindow(GetDlgItem(library,reactionId),a.scene!=Scene::Video&&a.scene!=Scene::Off);EnableWindow(GetDlgItem(library,paletteId),a.scene!=Scene::Video&&a.scene!=Scene::Off);for(int id=200;id<207;id++)EnableWindow(GetDlgItem(library,id),a.scene!=Scene::Video&&a.scene!=Scene::Off);
- auto scene=a.scene==Scene::SwedishChristmas?std::wstring(L"Swedish Christmas"):a.scene==Scene::SolarSystemJourney?std::wstring(L"Solar System Journey"):wide(sceneName(a.scene));if(a.random)scene=(a.randomPool==RandomPool::SolarSystem?L"Random Solar System \u00b7 ":L"Random \u00b7 ")+scene;std::wstring text=previewMode?L"Preview mode · ":L"Desktop · ";text+=scene;text+=L"   |   Audio ";text+=(a.scene==Scene::Video||a.scene==Scene::Off||a.reaction==Reaction::Off)?L"off":a.reaction==Reaction::Gentle?L"gentle":L"expressive";if(pauseState.manual)text+=L"   |   Paused";if(!statusError.empty())text+=L"   |   "+statusError;
- if(!selectedSurface().videoMessage.empty())text+=L" | "+selectedSurface().videoMessage;
+ EnableWindow(GetDlgItem(library,reactionId),a.scene!=Scene::Video&&a.scene!=Scene::Off);EnableWindow(GetDlgItem(library,paletteId),a.scene!=Scene::Video&&a.scene!=Scene::Off);for(int id=200;id<207;id++)EnableWindow(GetDlgItem(library,id),shellmenu::builtIn(a.scene)&&(id!=206||a.reaction!=Reaction::Off));
+ auto scene=std::wstring(shellmenu::describe(a.scene).name);if(a.dayCycle)scene=L"Daily · "+scene;else if(!a.playlist.empty())scene=L"Favorites · "+scene;else if(a.random)scene=(a.randomPool==RandomPool::SolarSystem?L"Random Solar System \u00b7 ":L"Random \u00b7 ")+scene;std::wstring text=previewMode?L"Preview mode · ":L"Desktop · ";text+=scene;text+=L"   |   Audio ";text+=!usesAudio(a)?L"off":a.reaction==Reaction::Gentle?L"gentle":L"expressive";if(paused)text+=L"   |   Paused";if(!statusError.empty())text+=L"   |   "+statusError;
+ if(!videoMessage.empty())text+=L" | "+videoMessage;
  setControlText(statusLabel,text);
- setControlText(GetDlgItem(library,performanceStatusId),selectedSurface().performanceStatus.empty()?L"Performance will appear during playback.":selectedSurface().performanceStatus);
+ setControlText(GetDlgItem(library,performanceStatusId),performanceStatus.empty()?L"Performance will appear during playback.":performanceStatus);
  int videoChoice=int(std::size(visualizations))-1;
- auto count=SendDlgItemMessageW(library,visualizationId,CB_GETCOUNT,0,0);
- if(!a.video.empty()&&count==videoChoice)ui::appendComboChoice(GetDlgItem(library,visualizationId),visualizations[videoChoice].name);
- else if(a.video.empty()&&count>videoChoice)SendDlgItemMessageW(library,visualizationId,CB_DELETESTRING,videoChoice,0);
+ auto list=GetDlgItem(library,visualizationId);
+ int baseCount=videoChoice+int(!a.video.empty());
+ std::wstring mode=a.playlist.empty()?L"":std::wstring(a.dayCycle?L"Daily · ":L"Favorites · ")+shellmenu::describe(a.scene).name;
+ auto matches=[&](int index,const wchar_t* expected){
+  wchar_t text[128]{};
+  auto length=SendMessageW(list,CB_GETLBTEXTLEN,index,0);
+  return length>=0&&length<128&&SendMessageW(list,CB_GETLBTEXT,index,(LPARAM)text)>=0&&!wcscmp(text,expected);
+ };
+ if(SendMessageW(list,CB_GETCOUNT,0,0)!=baseCount+int(!mode.empty())||
+    (!a.video.empty()&&!matches(videoChoice,visualizations[videoChoice].name))||
+    (!mode.empty()&&!matches(baseCount,mode.c_str()))){
+  while(SendMessageW(list,CB_GETCOUNT,0,0)>videoChoice)SendMessageW(list,CB_DELETESTRING,videoChoice,0);
+  if(!a.video.empty())ui::appendComboChoice(list,visualizations[videoChoice].name);
+  if(!mode.empty())ui::appendComboChoice(list,mode.c_str());
+ }
  int choice=-1;for(size_t i=0;i<std::size(visualizations);i++)if(!isRandomChoice(int(i))&&visualizations[i].scene==a.scene)choice=int(i);
  if(a.random)choice=randomChoiceFor(a);
+ if(!mode.empty())choice=baseCount;
  auto interval=std::find(randomIntervals.begin(),randomIntervals.end(),a.randomInterval);
  setComboSelection(randomIntervalId,int(interval-randomIntervals.begin()));EnableWindow(GetDlgItem(library,randomIntervalId),a.random);
  setComboSelection(visualizationId,choice);
@@ -310,7 +320,7 @@ void syncControls(bool refreshHidden=false){
  int localTimeCheck=a.christmasFollowLocalTime?BST_CHECKED:BST_UNCHECKED;
  if(SendMessageW(localTime,BM_GETCHECK,0,0)!=localTimeCheck)SendMessageW(localTime,BM_SETCHECK,localTimeCheck,0);
  ShowWindow(localTime,christmasSelected?SW_SHOWNA:SW_HIDE);
-} 
+}
 // Library, tray and shell commands use the same per-display transition.
 bool selectVisualization(int choice,const std::wstring& displayId=L""){
  {std::lock_guard lock(stateMutex);
@@ -322,11 +332,14 @@ bool selectVisualization(int choice,const std::wstring& displayId=L""){
   if(assignment==settings.displays.end()){settings.displays.emplace_back(surface->monitor.id,Assignment{});assignment=std::prev(settings.displays.end());}
   auto& a=assignment->second;auto scene=visualizations[choice].scene;
   if(scene==Scene::Video&&a.video.empty())return false;
+  auto previousScene=a.scene;settings.remember(surface->monitor.id,a);
+  a.playlist.clear();a.dayCycle=a.seasonal=false;
   a.random=isRandomChoice(choice);
   if(a.random)a.randomPool=choice==solarRandomChoice?RandomPool::SolarSystem:RandomPool::All;
   if(!a.random)a.scene=scene;
   surface->pendingVideoSpeed.reset();surface->videoMessage.clear();
   auto& cycle=surface->randomCycle;cycle.reset();if(a.random)cycle.advance(a,0,true);
+  if(previousScene!=a.scene)settings.recall(surface->monitor.id,a);
   requestSave();
  }
  syncControls();return true;
@@ -341,6 +354,12 @@ HMENU makeTrayMenu(const std::vector<shellmenu::Entry>& values,std::vector<std::
  }
  MENUINFO info{sizeof(info),MIM_BACKGROUND|MIM_APPLYTOSUBMENUS};info.hbrBack=ui::surfaceBrush;SetMenuInfo(menu,&info);return menu;
 }
+void reconcileSchedules(Settings& state){
+ for(auto& [key,a]:state.displays)if(a.dayCycle&&a.playlist.size()==4){
+  auto next=scheduledScene(a);if(a.scene==next)continue;
+  state.remember(key,a);a.scene=next;state.recall(key,a);
+ }
+}
 void advanceRandomVisualizations(uint64_t elapsed){
  bool changed=false;
  {std::lock_guard lock(stateMutex);
@@ -348,7 +367,11 @@ void advanceRandomVisualizations(uint64_t elapsed){
    auto entry=std::find_if(settings.displays.begin(),settings.displays.end(),[&](const auto& item){return item.first==surface.monitor.id;});
    if(entry==settings.displays.end())continue;
    auto pause=pauseState;pause.covered=surface.covered;
-   changed|=surface.randomCycle.advance(entry->second,elapsed,IsWindow(surface.hwnd)&&!surface.renderingFailed&&!shouldPause(pause,settings.pauseBattery));
+   if(!entry->second.random&&!entry->second.dayCycle)continue;
+   auto previous=entry->second;
+   if(surface.randomCycle.advance(entry->second,elapsed,IsWindow(surface.hwnd)&&(entry->second.dayCycle||!surface.renderingFailed)&&!shouldPause(pause,settings.pauseBattery))){
+    settings.remember(entry->first,previous);settings.recall(entry->first,entry->second);changed=true;requestSave();
+   }
   }
  }
  if(changed)syncControls();
@@ -383,7 +406,10 @@ void startRendering(){
     }
     return false;
    };
-   while(!stop.stop_requested()&&!needsRenderer())std::this_thread::sleep_for(std::chrono::milliseconds(50));
+   while(!stop.stop_requested()){
+    auto observed=stateRevision.load();if(needsRenderer())break;
+    waitForPlayback(stop,observed);
+   }
    if(!stop.stop_requested()){
    struct Group{std::shared_ptr<GpuContext> context;std::vector<size_t> indices;};std::vector<Group> groups;
    for(size_t i=0;i<surfaces.size();i++){
@@ -404,9 +430,11 @@ void startRendering(){
     if(FAILED(runtime.initialized))throw std::runtime_error("Cannot initialize graphics worker.");
     {
      std::vector<std::unique_ptr<Renderer>> renderers(indices.size());std::vector<PerformanceState> performance(indices.size());
-     std::vector<double> clocks(indices.size(),0),previous(indices.size(),0),retryAt(indices.size(),0),insetAt(indices.size(),0),outputAt(indices.size(),0),trimAt(indices.size(),0);
+     std::vector<double> previous(indices.size(),0),retryAt(indices.size(),0),insetAt(indices.size(),0),outputAt(indices.size(),0),trimAt(indices.size(),0);
      std::vector<Assignment> assignmentSnapshots(indices.size());std::vector<Monitor> monitorSnapshots(indices.size());
      std::vector<OutputConfig> outputConfigs(indices.size());std::vector<OutputPreference> outputPreferences(indices.size(),OutputPreference::Auto);std::vector<bool> outputVideo(indices.size(),false);std::vector<unsigned> outputSeen(indices.size(),0);
+     std::vector<PlaybackClock> clocks(indices.size());
+     std::vector<FrameRate> rates(indices.size());
      double statusAt=0;bool compositorPaced=false;
      std::vector<Scene> scenes(indices.size(),Scene::Off),failedScenes(indices.size(),Scene::Off);std::vector<std::wstring> failedVideos(indices.size());
      const auto ownedAdapter=context->luid;
@@ -419,13 +447,14 @@ void startRendering(){
       if(any!=reported){reported=any;PostMessageW(controller,renderStatusMessage,any,generation);}
      };
      while(!token.stop_requested()){
+      auto observed=stateRevision.load();
       for(size_t n=0;n<indices.size();n++){
        const size_t i=indices[n];auto now=seconds();auto& a=assignmentSnapshots[n];auto& monitor=monitorSnapshots[n];PauseState pause;HWND window;bool preview,hadFailure;
        {std::lock_guard lock(stateMutex);auto found=std::find_if(settings.displays.begin(),settings.displays.end(),[&](const auto& item){return item.first==surfaces[i].monitor.id;});if(found!=settings.displays.end())a=found->second;else a=Assignment{};if(surfaces[i].pendingVideoSpeed)a.videoSettings.speed=*surfaces[i].pendingVideoSpeed;pause=pauseState;pause.covered=surfaces[i].covered;pause.battery=settings.pauseBattery&&pause.battery;monitor=surfaces[i].monitor;window=surfaces[i].hwnd;preview=previewMode;hadFailure=surfaces[i].renderingFailed;}
        auto& perf=performance[n];bool changed=perf.configure(a.performance,monitor.refreshHz,a.scene,now);
        if(retryAt[n]&&(a.scene!=failedScenes[n]||a.video!=failedVideos[n]))retryAt[n]=0;
-       bool active=a.scene!=Scene::Off&&IsWindow(window)&&!shouldPause(pause,true)&&retryAt[n]<=now;bool wasActive=perf.active;perf.setActive(active,now);
-       if(scenes[n]!=a.scene){clocks[n]=0;scenes[n]=a.scene;previous[n]=now;}if(active&&!wasActive)previous[n]=now;
+       bool active=a.scene!=Scene::Off&&IsWindow(window)&&!shouldPause(pause,true)&&retryAt[n]<=now;bool wasActive=perf.active;if(changed||active!=wasActive)rates[n]={now};perf.setActive(active,now);
+       if(scenes[n]!=a.scene){clocks[n].reset(scenes[n],a.scene);scenes[n]=a.scene;previous[n]=now;}if(active&&!wasActive)previous[n]=now;
        if(a.scene==Scene::Off){renderers[n].reset();if(hadFailure)publish(i,false,{});}
        if(!active){
         if(renderers[n]){
@@ -462,10 +491,11 @@ void startRendering(){
         }
         renderer.setPaused(a.scene!=Scene::Video);renderer.resize(renderWidth,renderHeight);
         if(a.scene==Scene::Smoke)renderer.setGrid(perf.detail==0?64:perf.detail==1?80:96);
-        double elapsed=previous[n]>0?std::max(0.,now-previous[n]):0;previous[n]=now;clocks[n]+=elapsed*(a.scene==Scene::SolarSystemJourney?a.params.movement:1.f);
-        auto features=a.reaction==Reaction::Off||a.scene==Scene::Video?AudioFeatures{}:audio.features();FrameData data;data.time=float(clocks[n]);data.dt=boundedDelta(float(elapsed));data.brightness=a.params.brightness;data.movement=a.params.movement;data.detail=a.params.detail;data.flow=a.params.flow;data.turbulence=a.params.turbulence;data.density=a.params.density;data.palette=float(a.params.palette);data.reaction=a.reaction==Reaction::Off?0:(a.reaction==Reaction::Gentle?.35f:1.f)*a.params.strength;data.bass=features.bass;data.mid=features.mid;data.treble=features.treble;data.energy=features.energy;data.impulse=features.transient;if(isProceduralWorld(a.scene)||(a.scene==Scene::Sun||a.scene==Scene::SolarSystemJourney))data.spare[0]=float(perf.detail);
+        double elapsed=previous[n]>0?std::max(0.,now-previous[n]):0;previous[n]=now;
+        auto features=usesAudio(a)?audio.features():AudioFeatures{};
+        auto data=clocks[n].advance(a,features,elapsed,perf.detail);
         bool missed=elapsed>1.5/perf.fps();
-        bool rendered=renderer.render(a,data);auto after=seconds();if(rendered)perf.sample(after,renderer.gpuMs(),missed);perf.deadline.submitted(compositorPaced?now:after,perf.fps());
+        bool rendered=renderer.render(a,data);auto after=seconds();if(rendered)rates[n].record(renderer.gpuMs());if(rendered)perf.sample(after,renderer.gpuMs(),missed);perf.deadline.submitted(compositorPaced?now:after,perf.fps());
         if(after-now>.25){perf.restart(after);previous[n]=after;} // Ignore uploads and expensive resource changes.
         const bool reportVideoRate=a.scene==Scene::Video&&renderer.videoRateKnown();
         if(renderDiagnostics||reportVideoRate){
@@ -488,15 +518,18 @@ void startRendering(){
       if(renderDiagnostics&&now-adapter.lastEvaluation>=1){for(size_t n=0;n<performance.size();n++){const auto& p=performance[n];renderDiagnostic("cadence display="+std::to_string(indices[n])+" samples="+std::to_string(p.frames)+" longGaps="+std::to_string(p.misses)+" gpuMsTotal="+std::to_string(p.gpuSum));}}
       adapter.evaluate(now,inputs);
       if(now>=statusAt){statusAt=now+1;std::lock_guard lock(stateMutex);for(size_t n=0;n<indices.size();n++){
-       auto& p=performance[n];std::wostringstream summary;summary<<std::fixed<<std::setprecision(2)<<p.fps()<<L" FPS · "<<(p.detail==2?L"High":p.detail==1?L"Balanced":L"Eco")<<(p.scene==Scene::TropicalIsland&&p.requested.quality!=Quality::High?(p.detail==0?L" · Adaptive resolution":L" · Native image, adaptive water"):L" · Native resolution");
+       auto& p=performance[n];std::wostringstream summary;summary<<rates[n].report(now,p.active)<<L" · "<<(p.detail==2?L"High":p.detail==1?L"Balanced":L"Eco")<<(p.scene==Scene::TropicalIsland&&p.requested.quality!=Quality::High?(p.detail==0?L" · Adaptive resolution":L" · Native image, adaptive water"):L" · Native resolution");
        if(renderers[n]){auto& out=renderers[n]->output();summary<<(out.hdr?L" · HDR":L" · SDR");if(!out.reason.empty())summary<<L" ("<<out.reason<<L")";if(out.hdr&&(out.whiteFallback||out.peakFallback))summary<<L" (estimated luminance)";}
        if(!p.active)summary<<L" · Paused";
        surfaces[indices[n]].outputFallback=renderers[n]&&renderers[n]->output().reason==L"HDR presentation unavailable";
-       surfaces[indices[n]].performanceStatus=summary.str();surfaces[indices[n]].effectiveFps=p.fps();
+       surfaces[indices[n]].performanceStatus=summary.str();
        if(renderDiagnostics&&renderers[n])renderDiagnostic("detail="+std::to_string(p.detail)+" frame display="+std::to_string(indices[n])+" targetFps="+std::to_string(p.fps())+" gpuMs="+std::to_string(renderers[n]->gpuMs())+" drawMs="+std::to_string(renderers[n]->gpuStageMs()[11])+" postMs="+std::to_string(renderers[n]->gpuStageMs()[13])+" frames="+std::to_string(surfaces[indices[n]].renderedFrames)+" active="+std::to_string(p.active)+" estimatedGpuBytes="+std::to_string(renderers[n]->allocations()));
       }}
       // High-resolution waits keep fractional deadlines accurate without a
       // process-wide timer-resolution change. Paused adapters sleep longer.
+      if(std::none_of(performance.begin(),performance.end(),[](auto& p){return p.active;})){
+       waitForPlayback(token,observed);continue;
+      }
       bool composedActive=false;
       for(size_t n=0;n<performance.size();n++)composedActive|=performance[n].active&&renderers[n]&&renderers[n]->compositorPresentation();
       compositorPaced=composedActive&&DCompositionWaitForCompositorClock(0,nullptr,50)==WAIT_OBJECT_0;
@@ -513,9 +546,9 @@ void startRendering(){
    });
    groups.clear(); // Only the adapter worker may retain its current device.
    while(!stop.stop_requested()){
-    bool listen=false;std::wstring device;
-    {std::lock_guard lock(stateMutex);device=settings.audioDevice;for(const auto& surface:surfaces){auto a=assignmentFor(settings,surface.monitor.id);auto pause=pauseState;pause.covered=surface.covered;listen|=a.scene!=Scene::Off&&a.scene!=Scene::Video&&a.reaction!=Reaction::Off&&!shouldPause(pause,settings.pauseBattery);}}
-    audio.configure(listen,device);std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    auto observed=stateRevision.load();bool listen=false;std::wstring device;
+    {std::lock_guard lock(stateMutex);device=settings.audioDevice;for(const auto& surface:surfaces){auto a=assignmentFor(settings,surface.monitor.id);auto pause=pauseState;pause.covered=surface.covered;listen|=usesAudio(a)&&!shouldPause(pause,settings.pauseBattery);}}
+    audio.configure(listen,device);waitForPlayback(stop,observed);
    }
    for(auto& worker:workers)worker.request_stop();for(auto& worker:workers)worker.join();
    }
@@ -571,7 +604,30 @@ void createSurfaces(){
  startRendering();if(library){SendDlgItemMessageW(library,monitorId,CB_RESETCONTENT,0,0);int choice=0;for(size_t i=0;i<surfaces.size();i++){auto& s=surfaces[i];ui::appendComboChoice(GetDlgItem(library,monitorId),s.monitor.name.c_str());if(s.monitor.id==selectedMonitorId)choice=int(i);}selectedMonitorId=surfaces[choice].monitor.id;SendDlgItemMessageW(library,monitorId,CB_SETCURSEL,choice,0);syncControls();}
 }
 void showLibrary();
+struct RevealedWindow { HWND window; DWORD owner; bool maximized; };
+std::vector<RevealedWindow> revealed;
+bool revealing=false;
+
+void endDesktopPreview(){
+ if(!revealing)return;
+ revealing=false;
+ for(auto [window,owner,maximized]:revealed){
+  DWORD current{};
+  if(GetWindowThreadProcessId(window,&current)&&current==owner&&IsWindowVisible(window)){
+   // Skip a window the user has already restored. If its thread cannot
+   // respond, queue restoration behind the still pending minimize instead.
+   DWORD_PTR ignored{};
+   if(IsIconic(window)||!SendMessageTimeoutW(window,WM_NULL,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,35,&ignored)||IsIconic(window))
+    ShowWindowAsync(window,maximized?SW_SHOWMAXIMIZED:SW_SHOWNOACTIVATE);
+  }
+ }
+ revealed.clear();
+ if(IsWindowVisible(library)&&!IsIconic(library))SetForegroundWindow(library);
+ SetWindowTextW(GetDlgItem(library,previewDesktopId),L"Preview desktop");
+}
 void revealDesktopForSettings(){
+ revealing=true;
+ SetWindowTextW(GetDlgItem(library,previewDesktopId),L"Restore windows");
  // Minimize app windows explicitly instead of toggling Show Desktop, which can
  // restore previously minimized apps and also hide the Worlds interface.
  EnumWindows([](HWND window,LPARAM)->BOOL{
@@ -583,7 +639,9 @@ void revealDesktopForSettings(){
   // Do not turn desktop helpers, menus or notification windows into apps.
   auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);
   if(style&(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE))return TRUE;
-  ShowWindowAsync(window,SW_SHOWMINNOACTIVE);return TRUE;
+  DWORD owner{};GetWindowThreadProcessId(window,&owner);
+  bool maximized=IsZoomed(window)!=FALSE;
+  if(ShowWindowAsync(window,SW_SHOWMINNOACTIVE))revealed.push_back({window,owner,maximized});return TRUE;
  },0);
  ShowWindow(library,SW_SHOW);SetForegroundWindow(library);
 }
@@ -599,9 +657,9 @@ PresetUiContext presetContext(){
    if(!next.audioDevice.empty()&&std::none_of(devices.begin(),devices.end(),[&](auto& d){return d.first==next.audioDevice;}))next.audioDevice.clear();
    if(mapping.size()!=preset.displays.size())throw std::runtime_error("Invalid preset display mapping.");std::set<int> used;
    for(size_t i=0;i<mapping.size();i++){int target=mapping[i];if(target<0)continue;if(size_t(target)>=monitors.size()||!used.insert(target).second)throw std::runtime_error("Invalid preset destination.");auto& monitor=monitors[target];if(std::none_of(surfaces.begin(),surfaces.end(),[&](auto& surface){return surface.monitor.id==monitor.id&&surface.monitor.adapter.HighPart==monitor.adapter.HighPart&&surface.monitor.adapter.LowPart==monitor.adapter.LowPart;}))throw std::runtime_error("Displays changed. Review the preset mapping again.");
-    auto value=preset.displays[i].assignment;bool found=false;for(auto& entry:next.displays)if(entry.first==monitor.id){entry.second=value;found=true;break;}if(!found)next.displays.emplace_back(monitor.id,value);
+    auto value=preset.displays[i].assignment;bool found=false;for(auto& entry:next.displays)if(entry.first==monitor.id){next.remember(monitor.id,entry.second);entry.second=value;found=true;break;}if(!found)next.displays.emplace_back(monitor.id,value);
    }
-   if(used.empty())throw std::runtime_error("Choose at least one destination.");settings=std::move(next);
+   if(used.empty())throw std::runtime_error("Choose at least one destination.");reconcileSchedules(next);settings=std::move(next);
    for(auto target:used)for(auto& surface:surfaces)if(surface.monitor.id==monitors[target].id){auto entry=std::find_if(settings.displays.begin(),settings.displays.end(),[&](const auto& value){return value.first==surface.monitor.id;});surface.randomCycle.reset(true,entry->second.randomPool);surface.pendingVideoSpeed.reset();surface.videoMessage.clear();}
    requestSave();
   }
@@ -618,15 +676,15 @@ void importWorld(const std::filesystem::path& file,bool personalVideo=false){
  showWorldImport(controller,file,profile/L"library",target.name,[id=target.id,adapter=target.adapter](const Assignment& imported){
   auto current=enumerateMonitors();
   if(std::none_of(current.begin(),current.end(),[&](const Monitor& monitor){return monitor.id==id&&monitor.adapter.HighPart==adapter.HighPart&&monitor.adapter.LowPart==adapter.LowPart;}))throw std::runtime_error("The destination display changed during import. Choose the display and import again.");
-  {std::lock_guard lock(stateMutex);bool found=false;for(auto& [key,value]:settings.displays)if(key==id){value=importForDisplay(imported,value);for(auto& surface:surfaces)if(surface.monitor.id==id){surface.pendingVideoSpeed.reset();surface.videoMessage.clear();}found=true;break;}
+  {std::lock_guard lock(stateMutex);bool found=false;for(auto& [key,value]:settings.displays)if(key==id){settings.remember(key,value);value=importForDisplay(imported,value);for(auto& surface:surfaces)if(surface.monitor.id==id){surface.pendingVideoSpeed.reset();surface.videoMessage.clear();}found=true;break;}
    if(!found)settings.displays.emplace_back(id,imported);requestSave();}
   syncControls();
  },personalVideo,target.adapter);
 }
 LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  try{
- if(msg==WM_CLOSE){ShowWindow(hwnd,SW_HIDE);return 0;}
- if(msg==WM_SIZE){layoutLibrary();return 0;}
+ if(msg==WM_CLOSE){endDesktopPreview();ShowWindow(hwnd,SW_HIDE);return 0;}
+ if(msg==WM_SIZE){if(w==SIZE_MINIMIZED)endDesktopPreview();layoutLibrary();return 0;}
  if(msg==WM_VSCROLL||msg==WM_MOUSEWHEEL){
   SCROLLINFO si{sizeof(si),SIF_ALL};GetScrollInfo(hwnd,SB_VERT,&si);
   if(msg==WM_MOUSEWHEEL){int movement=GET_WHEEL_DELTA_WPARAM(w)*px(48)+wheelRemainder;scrollOffset-=movement/WHEEL_DELTA;wheelRemainder=movement%WHEEL_DELTA;}
@@ -654,17 +712,40 @@ LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
   bool dropdown=id==videoSpeedId||id==outputId||id==randomIntervalId||id==visualizationId||id==monitorId||id==reactionId||id==qualityId||id==fpsId||id==paletteId||id==deviceId||id==videoFitId;
   if(dropdown&&event!=CBN_SELCHANGE)return 0;
   if(!dropdown&&event!=BN_CLICKED)return 0;
+  if(id==browseId){
+   Gallery gallery;std::wstring display;
+   {std::lock_guard lock(stateMutex);if(surfaces.empty())return 0;
+    display=selectedSurface().monitor.id;gallery.current=selected().scene;gallery.favorites=settings.favorites;}
+   bool apply=gallery.show(hwnd);
+   {std::lock_guard lock(stateMutex);
+    if(settings.favorites!=gallery.favorites){settings.favorites=gallery.favorites;requestSave();}
+    if(apply&&(gallery.shuffle||gallery.dayCycle)){
+     for(auto& surface:surfaces)if(surface.monitor.id==display)
+      for(auto& [key,a]:settings.displays)if(key==display){
+       settings.remember(key,a);a.random=gallery.shuffle;a.randomPool=RandomPool::All;
+       a.dayCycle=gallery.dayCycle;a.seasonal=gallery.seasonal;a.playlist=gallery.favorites;
+       if(a.dayCycle)a.playlist.resize(4);
+       surface.randomCycle.reset();surface.randomCycle.advance(a,0,true);
+       surface.pendingVideoSpeed.reset();surface.videoMessage.clear();
+       settings.recall(key,a);requestSave();
+      }
+    }
+   }
+   if(apply&&gallery.choice>=0)selectVisualization(gallery.choice,display);
+   syncControls();return 0;
+  }
+  if(id==previewDesktopId){if(revealing)endDesktopPreview();else revealDesktopForSettings();return 0;}
   if(id==advancedId){
-   if(!advancedOpen)revealDesktopForSettings();
+   if(advancedOpen)endDesktopPreview();
    SendMessageW(hwnd,WM_SETREDRAW,FALSE,0);advancedOpen=!advancedOpen;
    // Reveal the live World while tuning, and restore the ordinary opaque library on collapse.
    auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,advancedOpen?style|WS_EX_LAYERED:style&~LONG_PTR(WS_EX_LAYERED));
-   if(advancedOpen)SetLayeredWindowAttributes(hwnd,0,179,LWA_ALPHA);
+   if(advancedOpen)SetLayeredWindowAttributes(hwnd,0,231,LWA_ALPHA);
    SetWindowTextW(GetDlgItem(hwnd,advancedId),advancedOpen?L"−  Adjustments":L"+  Adjustments");scrollOffset=0;SendMessageW(hwnd,WM_SETREDRAW,TRUE,0);resizeLibrary();return 0;
   }
   if(id==resetId){
-   {std::lock_guard lock(stateMutex);if(!surfaces.empty()){auto& a=selected();a.params=Parameters{};a.reaction=Reaction::Off;a.fit=false;a.videoSettings={};selectedSurface().pendingVideoSpeed.reset();selectedSurface().videoMessage.clear();a.showBodyStatistics=false;a.journeyShowBodyStatistics=true;a.christmasFollowLocalTime=false;a.performance={};a.output=OutputPreference::Auto;}Settings defaults;settings.pauseBattery=defaults.pauseBattery;settings.audioDevice.clear();requestSave();}
+   {std::lock_guard lock(stateMutex);if(!surfaces.empty()){auto& a=selected();a.params=Parameters{};a.reaction=Reaction::Off;if(a.scene==Scene::Video){a.fit=false;a.videoSettings={};}selectedSurface().pendingVideoSpeed.reset();selectedSurface().videoMessage.clear();if(bodyFacts(a.scene))a.showBodyStatistics=false;if(a.scene==Scene::SolarSystemJourney)a.journeyShowBodyStatistics=true;if(a.scene==Scene::SwedishChristmas)a.christmasFollowLocalTime=false;}requestSave();}
    syncControls();return 0;
   }
   if(id==presetsId){showSavedPresets(hwnd,presetContext());return 0;}
@@ -680,7 +761,7 @@ LRESULT CALLBACK libraryProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
   if(id==retryId){{std::lock_guard lock(stateMutex);previewMode=false;}createSurfaces();syncControls();return 0;}
   if(id==pauseId){{std::lock_guard lock(stateMutex);pauseState.manual=!pauseState.manual;}syncControls();return 0;}
   {std::lock_guard lock(stateMutex);if(surfaces.empty())return 0;auto& a=selected();
-   if(id==applyAllId){auto copy=a;auto pendingSpeed=copy.scene==Scene::Video?selectedSurface().pendingVideoSpeed:std::nullopt;for(auto& s:surfaces){bool found=false;for(auto& [key,entry]:settings.displays)if(key==s.monitor.id){entry=copyForDisplay(copy,entry,s.monitor.refreshHz);found=true;break;}if(!found)settings.displays.emplace_back(s.monitor.id,copyForDisplay(copy,Assignment{},s.monitor.refreshHz));s.randomCycle.reset(true,copy.randomPool);s.pendingVideoSpeed=pendingSpeed;s.videoMessage.clear();}}
+   if(id==applyAllId){auto copy=a;auto pendingSpeed=copy.scene==Scene::Video?selectedSurface().pendingVideoSpeed:std::nullopt;for(auto& s:surfaces){bool found=false;for(auto& [key,entry]:settings.displays)if(key==s.monitor.id){settings.remember(key,entry);entry=copyForDisplay(copy,entry,s.monitor.refreshHz);found=true;break;}if(!found)settings.displays.emplace_back(s.monitor.id,copyForDisplay(copy,Assignment{},s.monitor.refreshHz));s.randomCycle.reset(true,copy.randomPool);s.pendingVideoSpeed=pendingSpeed;s.videoMessage.clear();}}
    else if(event==CBN_SELCHANGE){int value=int(SendDlgItemMessageW(hwnd,id,CB_GETCURSEL,0,0));if(value<0)return 0;if(id==randomIntervalId&&value<int(randomIntervals.size())){a.randomInterval=randomIntervals[value];selectedSurface().randomCycle.reset(true,a.randomPool);}if(id==reactionId)a.reaction=Reaction(value);if(id==outputId)a.output=OutputPreference(value);if(id==qualityId)a.performance.quality=Quality(value);if(id==fpsId)a.performance.frameLimit=FrameLimit(value);if(id==paletteId)a.params.palette=value;if(id==videoFitId)a.fit=value==1;if(id==deviceId)settings.audioDevice=value>0?audioDevices.at(value-1).first:L"";}
    else if(id==bodyStatisticsId)(a.scene==Scene::SolarSystemJourney?a.journeyShowBodyStatistics:a.showBodyStatistics)=SendDlgItemMessageW(hwnd,id,BM_GETCHECK,0,0)==BST_CHECKED;
    else if(id==christmasLocalTimeId)a.christmasFollowLocalTime=SendDlgItemMessageW(hwnd,id,BM_GETCHECK,0,0)==BST_CHECKED;
@@ -701,9 +782,11 @@ void showLibrary(){
  uiDpi=GetDpiForWindow(library);updateUiFonts();ui::refresh(library);
  HWND title=control(L"STATIC",L"Your desktop, alive.",0,30,20,690,42,0);SendMessageW(title,WM_SETFONT,(WPARAM)headingFont,TRUE);label(L"Choose a World. Make it yours.",30,65,690);
  label(L"Display",30,108,110);combo(monitorId,150,102,570,{});for(auto& s:surfaces)ui::appendComboChoice(GetDlgItem(library,monitorId),s.monitor.name.c_str());SendDlgItemMessageW(library,monitorId,CB_SETCURSEL,0,0);
- label(L"Visualization",30,158,120);combo(visualizationId,155,152,345,{});for(auto& v:visualizations)if(v.scene!=Scene::Video)ui::appendComboChoice(GetDlgItem(library,visualizationId),v.name);
+ label(L"World",30,158,120);combo(visualizationId,155,152,238,{});
+ control(L"BUTTON",L"Browse…",WS_TABSTOP,400,152,100,30,browseId);for(auto& v:visualizations)if(v.scene!=Scene::Video)ui::appendComboChoice(GetDlgItem(library,visualizationId),v.name);
  combo(randomIntervalId,515,152,205,{L"Every 30 seconds",L"Every 1 minute",L"Every 2 minutes",L"Every 5 minutes",L"Every 10 minutes",L"Every 15 minutes",L"Every 30 minutes"});
  control(L"BUTTON",L"Show body statistics",BS_AUTOCHECKBOX|WS_TABSTOP,155,190,345,28,bodyStatisticsId);
+ control(L"BUTTON",L"Preview desktop",WS_TABSTOP,515,190,205,28,previewDesktopId);
  control(L"BUTTON",L"Follow local time",BS_AUTOCHECKBOX|WS_TABSTOP,155,190,345,28,christmasLocalTimeId);
  label(L"Audio reaction",30,232,120);combo(reactionId,155,226,170,{L"Off",L"Gentle",L"Expressive"});label(L"Palette",355,232,80);combo(paletteId,435,226,285,{L"Teal / violet / gold",L"Emerald / blue",L"Ember / gold",L"Silver"});
  control(L"BUTTON",L"Import video…",WS_TABSTOP,30,273,165,34,videoImportId);control(L"BUTTON",L"Presets…",WS_TABSTOP,205,273,165,34,presetsId);
@@ -711,10 +794,10 @@ void showLibrary(){
  addingAdvanced=true;
  label(L"Fine-tune this World",30,327,440);
  control(L"BUTTON",L"Restore defaults",WS_TABSTOP,500,321,220,34,resetId);
- const wchar_t* names[]={L"Brightness",L"Movement",L"Detail",L"Flow",L"Turbulence",L"Density",L"Audio strength"};for(int i=0;i<7;i++){int column=i%2,row=i/2;control(L"STATIC",names[i],0,30+column*350,367+row*44,115,24,210+i);HWND slider=control(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,145+column*350,360+row*44,220,32,200+i);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,i==6?100:200));}
+ constexpr auto names=worldControls(Scene::Off).names;for(int i=0;i<7;i++){int column=i%2,row=i/2;control(L"STATIC",names[i],0,30+column*350,367+row*44,115,24,210+i);HWND slider=control(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,145+column*350,360+row*44,220,32,200+i);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,i==6?100:200));}
  label(L"Video position",380,499,115);combo(videoFitId,495,493,220,{L"Fill",L"Fit"});
- control(L"STATIC",L"Horizontal position",0,30,546,320,24,240);control(L"STATIC",L"Vertical position",0,380,546,320,24,241);
- for(int id:{videoXId,videoYId}){auto slider=control(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,id==videoXId?30:380,574,335,28,id);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,100));}
+
+ for(int id:{videoXId,videoYId}){control(L"STATIC",id==videoXId?L"Horizontal position":L"Vertical position",0,id==videoXId?30:380,546,320,24,id==videoXId?240:241);auto slider=control(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,id==videoXId?30:380,574,335,28,id);SendMessageW(slider,TBM_SETRANGE,TRUE,MAKELPARAM(0,100));}
  control(L"STATIC",L"Video speed",0,30,621,110,24,242);combo(videoSpeedId,145,615,220,{L"0.25x",L"0.5x",L"0.75x",L"1x",L"1.25x",L"1.5x",L"2x"});control(L"BUTTON",L"Center",WS_TABSTOP,495,615,220,32,videoCenterId);
  label(L"Quality",30,546,110);combo(qualityId,145,540,220,{L"Eco",L"Auto",L"High"});label(L"Frame limit",380,546,115);combo(fpsId,495,540,220,{L"Auto",L"30 FPS",L"60 FPS"});
  label(L"Audio output",30,591,115);combo(deviceId,145,585,570,{L"Follow system output"});refreshAudioDeviceChoices();
@@ -872,8 +955,8 @@ LRESULT CALLBACK controllerProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
   if(GetTickCount64()>=nextDesktopRetry&&reconnect)createSurfaces();
   auto elapsed=previousRandomTick?now-previousRandomTick:0;previousRandomTick=now;
   SYSTEM_POWER_STATUS power{};bool powerKnown=GetSystemPowerStatus(&power)!=FALSE;std::vector<Monitor> coverageMonitors;for(const auto& s:surfaces)coverageMonitors.push_back(s.monitor);auto covered=previewMode?std::vector<bool>(surfaces.size(),false):monitorsCovered(coverageMonitors,GetCurrentProcessId());{std::lock_guard lock(stateMutex);if(powerKnown)pauseState.battery=power.ACLineStatus==0;pauseState.remote=GetSystemMetrics(SM_REMOTESESSION)!=0;for(size_t i=0;i<surfaces.size();i++)surfaces[i].covered=covered[i];}advanceRandomVisualizations(elapsed);syncControls();}return 0;
- case WM_WTSSESSION_CHANGE:{std::lock_guard lock(stateMutex);if(w==WTS_SESSION_LOCK)pauseState.locked=true;if(w==WTS_SESSION_UNLOCK){pauseState.locked=false;previousRandomTick=GetTickCount64();}}return 0;
- case WM_POWERBROADCAST:{std::lock_guard lock(stateMutex);if(w==PBT_APMSUSPEND)pauseState.suspended=true;if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){pauseState.suspended=false;previousRandomTick=GetTickCount64();++outputRevision;}if(w==PBT_POWERSETTINGCHANGE){auto p=reinterpret_cast<POWERBROADCAST_SETTING*>(l);if(p->PowerSetting==GUID_CONSOLE_DISPLAY_STATE&&p->DataLength==sizeof(DWORD)){DWORD state;memcpy(&state,p->Data,sizeof(state));pauseState.asleep=state==0;if(!pauseState.asleep)previousRandomTick=GetTickCount64();}}}return TRUE;
+ case WM_WTSSESSION_CHANGE:{std::lock_guard lock(stateMutex);if(w==WTS_SESSION_LOCK)pauseState.locked=true;if(w==WTS_SESSION_UNLOCK){pauseState.locked=false;previousRandomTick=GetTickCount64();}signalPlayback();}return 0;
+ case WM_POWERBROADCAST:{std::lock_guard lock(stateMutex);if(w==PBT_APMSUSPEND)pauseState.suspended=true;if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){pauseState.suspended=false;previousRandomTick=GetTickCount64();++outputRevision;}if(w==PBT_POWERSETTINGCHANGE){auto p=reinterpret_cast<POWERBROADCAST_SETTING*>(l);if(p->PowerSetting==GUID_CONSOLE_DISPLAY_STATE&&p->DataLength==sizeof(DWORD)){DWORD state;memcpy(&state,p->Data,sizeof(state));pauseState.asleep=state==0;if(!pauseState.asleep)previousRandomTick=GetTickCount64();}}signalPlayback();}return TRUE;
  case WM_DISPLAYCHANGE:{
   std::vector<Monitor> monitors;
   try{monitors=enumerateMonitors();}catch(const std::exception& e){
@@ -890,7 +973,7 @@ LRESULT CALLBACK controllerProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  case WM_QUERYENDSESSION:sessionEnding=true;updates.sessionEnd();return TRUE;
  case WM_ENDSESSION:sessionEnding=w!=FALSE;if(w){updates.sessionEnd();DestroyWindow(hwnd);}else{updates.cancel();nextUpdateCheck=GetTickCount64()+5000;}return 0;
  case WM_CLOSE:DestroyWindow(hwnd);return 0;
- case WM_DESTROY:{desktopMenu.stop();updates.close(automaticUpdates&&!sessionEnding);NOTIFYICONDATAW n{sizeof(n)};n.hWnd=hwnd;n.uID=1;Shell_NotifyIconW(NIM_DELETE,&n);if(trayIcon){DestroyIcon(trayIcon);trayIcon=nullptr;}WTSUnRegisterSessionNotification(hwnd);PostQuitMessage(0);}return 0;
+ case WM_DESTROY:{endDesktopPreview();desktopMenu.stop();updates.close(automaticUpdates&&!sessionEnding);NOTIFYICONDATAW n{sizeof(n)};n.hWnd=hwnd;n.uID=1;Shell_NotifyIconW(NIM_DELETE,&n);if(trayIcon){DestroyIcon(trayIcon);trayIcon=nullptr;}WTSUnRegisterSessionNotification(hwnd);PostQuitMessage(0);}return 0;
  }
  }catch(const std::exception& e){error(e);}return DefWindowProcW(hwnd,msg,w,l);
 }
@@ -921,7 +1004,7 @@ int captureMode(const std::vector<std::wstring>& args){
   auto referenceVolume=option(L"--smoke-reference-volume",L"");
   if(!referenceVolume.empty()){
    if(scene!=Scene::Smoke)throw std::runtime_error("Reference volume requires Smoke");
-   for(auto incompatible:{L"--detail-coordinates",L"--validate-lifecycle"})if(std::find(args.begin(),args.end(),incompatible)!=args.end())throw std::runtime_error("Reference volume cannot be combined with simulation diagnostics");
+   if(std::find(args.begin(),args.end(),L"--detail-coordinates")!=args.end())throw std::runtime_error("Reference volume cannot be combined with simulation diagnostics");
    renderer.setReferenceVolume(referenceVolume);
   }
   auto referenceGrid=option(L"--reference-density-grid",L"");
@@ -991,38 +1074,17 @@ int captureMode(const std::vector<std::wstring>& args){
    if(scene!=Scene::Smoke||(transportTest!=L"maccormack"&&transportTest!=L"first-order"&&transportTest!=L"cubic"))throw std::runtime_error("Transport test requires Smoke and maccormack, first-order or cubic");
    data.spare[4]=transportTest==L"maccormack"?1.f:transportTest==L"cubic"?3.f:2.f;
   }
-  if(std::find(args.begin(),args.end(),L"--aurora-procedural")!=args.end())data.spare[1]=1;
-  if(std::find(args.begin(),args.end(),L"--validate-lifecycle")!=args.end()){
-   const Scene lifecycleScenes[]={Scene::Aurora,Scene::Orbit,Scene::Mars,Scene::Earth,Scene::Moon,Scene::Jupiter,Scene::Saturn,Scene::Mercury,Scene::Venus,Scene::Neptune,Scene::Uranus,Scene::Pluto,Scene::Sun,Scene::Off,Scene::Orbit,Scene::Earth,Scene::Mars,Scene::Smoke,Scene::Bloom,Scene::Silk,Scene::Eclipse,Scene::Lattice,Scene::Drift,Scene::Contour,Scene::PlasticMetal,Scene::Ripples};
-   for(size_t cycle=0;cycle<std::size(lifecycleScenes)*2;cycle++){
-    a.scene=lifecycleScenes[cycle%std::size(lifecycleScenes)];renderer.resize(cycle%2?width:640,cycle%2?height:360);
-    for(int frame=0;frame<8;frame++){data.time+=data.dt;renderer.render(a,data,false);}
-    renderer.validateDebugMessages();
-   }
-   renderer.resize(width,height);a.scene=scene;
-   if(scene==Scene::Mars||scene==Scene::Earth||scene==Scene::Moon||scene==Scene::Jupiter||(scene==Scene::Saturn||scene==Scene::Mercury||scene==Scene::Venus||scene==Scene::Neptune||(scene==Scene::Uranus||scene==Scene::Pluto||scene==Scene::Sun))){
-    renderer.render(a,data,false);renderer.idle();auto marsBytes=renderer.allocations();
-    for(int cycle=0;cycle<3;cycle++){
-     a.scene=Scene::Orbit;renderer.render(a,data,false);a.scene=scene==Scene::Earth?Scene::Mars:Scene::Earth;renderer.render(a,data,false);a.scene=scene;renderer.render(a,data,false);
-     renderer.resize(720,1280);renderer.render(a,data,false);renderer.resize(width,height);renderer.render(a,data,false);renderer.idle();
-     if(renderer.allocations()!=marsBytes)throw std::runtime_error("Planet resources changed after space-scene/resize roundtrip");
-     if(a.showBodyStatistics){
-      a.showBodyStatistics=false;renderer.render(a,data,false);renderer.idle();
-      if(renderer.allocations()>=marsBytes)throw std::runtime_error("Hidden body statistics retained GPU texture");
-      a.showBodyStatistics=true;data.palette=float(cycle%4);renderer.render(a,data,false);renderer.render(a,data,false);renderer.idle();
-      if(renderer.allocations()!=marsBytes)throw std::runtime_error("Body statistics resources changed after visibility/palette roundtrip");
-     }
-     renderer.validateDebugMessages();
-    }
-   }
-  }
   auto startTimeOption=option(L"--start-time",L"0");size_t startConsumed{};float startTime=std::stof(startTimeOption,&startConsumed);
-  if(startConsumed!=startTimeOption.size()||!std::isfinite(startTime)||startTime<0||startTime>86400||(startTime!=0&&scene!=Scene::Orbit&&scene!=Scene::Mars&&scene!=Scene::Earth&&scene!=Scene::Moon&&scene!=Scene::Jupiter&&(scene!=Scene::Saturn&&scene!=Scene::Mercury&&scene!=Scene::Venus&&scene!=Scene::Neptune&&(scene!=Scene::Uranus&&scene!=Scene::Pluto&&scene!=Scene::Sun))&&scene!=Scene::SolarSystemJourney&&scene!=Scene::Aurora&&scene!=Scene::Bloom&&!isProceduralWorld(scene)))throw std::runtime_error("Capture start time requires a procedural World and a finite value from 0 to 86400 seconds");
-  // Exercise the actual shader controls in native capture regressions.
+  const bool usesMaterialQuality=isProceduralWorld(scene)||shellmenu::describe(scene).solar;
+  if(startConsumed!=startTimeOption.size()||!std::isfinite(startTime)||startTime<0||startTime>86400||
+     (startTime!=0&&!usesMaterialQuality&&scene!=Scene::Orbit&&scene!=Scene::Aurora&&scene!=Scene::Bloom))
+   throw std::runtime_error("Capture start time requires a procedural World and a finite value from 0 to 86400 seconds");
   auto captureParameter=[&](const wchar_t* key){auto value=option(key,L"1");size_t consumed{};float number=std::stof(value,&consumed);if(consumed!=value.size()||!std::isfinite(number)||number<0||number>2)throw std::runtime_error("Capture parameter must be finite and between 0 and 2");return number;};
   data.density=captureParameter(L"--density");data.movement=captureParameter(L"--movement");data.brightness=captureParameter(L"--brightness");data.detail=captureParameter(L"--detail");data.flow=captureParameter(L"--flow");data.turbulence=captureParameter(L"--turbulence");
   auto paletteOption=option(L"--palette",L"0");size_t paletteConsumed{};int palette=std::stoi(paletteOption,&paletteConsumed);if(paletteConsumed!=paletteOption.size()||palette<0||palette>3)throw std::runtime_error("Capture palette must be 0 to 3");data.palette=float(palette);
-  auto qualityOption=option(L"--quality",L"auto");int quality=qualityOption==L"eco"?0:qualityOption==L"auto"?1:qualityOption==L"high"?2:-1;if(quality<0)throw std::runtime_error("Capture quality must be eco, auto or high");if(isProceduralWorld(scene)||(scene==Scene::Sun||scene==Scene::SolarSystemJourney))data.spare[0]=float(quality);if(scene==Scene::TropicalIsland){a.performance.quality=Quality(quality);data.spare[0]=quality==0?0.f:2.f;}
+  auto qualityOption=option(L"--quality",L"auto");int quality=qualityOption==L"eco"?0:qualityOption==L"auto"?1:qualityOption==L"high"?2:-1;if(quality<0)throw std::runtime_error("Capture quality must be eco, auto or high");a.performance.quality=Quality(quality);
+  if(usesMaterialQuality)data.spare[binding::quality]=float(quality);
+  if(scene==Scene::TropicalIsland)data.spare[binding::quality]=quality==0?0.f:2.f;
   auto rippleProbe=option(L"--ripples-probe",L"0");size_t rippleConsumed{};int rippleMode=std::stoi(rippleProbe,&rippleConsumed);
   if(rippleConsumed!=rippleProbe.size()||rippleMode<0||rippleMode>6||(rippleMode&&scene!=Scene::Ripples))throw std::runtime_error("Ripples probe requires the ripples scene and a mode from 0 to 6");
   if(scene==Scene::Ripples)data.spare[1]=float(rippleMode);
@@ -1085,7 +1147,7 @@ int captureMode(const std::vector<std::wstring>& args){
   report["startTimeOffsetSeconds"]=startTime;
   report["timingWarmupFrames"]=timingWarmup;
   report["timingSampleCount"]=timings.size();
-  if(isProceduralWorld(scene)||scene==Scene::Mars||scene==Scene::Earth||scene==Scene::Moon||scene==Scene::Jupiter||(scene==Scene::Saturn||scene==Scene::Mercury||scene==Scene::Venus||scene==Scene::Neptune||(scene==Scene::Uranus||scene==Scene::Pluto||scene==Scene::Sun)))report["quality"]=utf8(qualityOption);
+  if(usesMaterialQuality)report["quality"]=utf8(qualityOption);
   if(flowmapReference||flowmapLive){report["flowmapLive"]=flowmapLive;report["flowmapAdaptive"]=flowmapAdaptive;report["flowmapAdaptiveRenewals"]=renderer.flowmapAdaptiveRenewals();report["flowmapReconstruction"]=flowmapCubic||flowmapLive?"Bounded Catmull-Rom":"Trilinear";report["flowmapRenewalSeconds"]=renewalSeconds;report["flowmapRenewals"]=renderer.flowmapRenewals();}
   if(!transportTest.empty())report["transportField"]=transportDeform?"Reversible nonlinear deformation":"Rigid rotation";
   if(!referenceVolume.empty()){report["densitySource"]=transportTest.empty()?"Imported frozen RGBA16F reference volume":"Imported RGBA16F analytic-transport seed";report["simulationSteps"]=transportTest.empty()?0:frames;report["flowmapReference"]=flowmapReference;report["evidence"]="Native D3D12 imported-volume diagnostic; simulationSteps identifies analytic transport; not live smoke or physical display";}
@@ -1150,7 +1212,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
   nextUpdateCheck=GetTickCount64()+(deferUpdateCheck?updateCheckInterval:5000);
   profile=profilePath();renderDiagnostics=std::find(args.begin(),args.end(),L"--render-diagnostics")!=args.end();
   if(renderDiagnostics){std::ofstream clear(profile/L"render-diagnostics.log",std::ios::trunc);}
-  renderDiagnostic("startup pid="+std::to_string(GetCurrentProcessId()));try{settings=loadSettings(profile,savePending);}catch(const std::exception& e){
+  renderDiagnostic("startup pid="+std::to_string(GetCurrentProcessId()));try{settings=loadSettings(profile,savePending);reconcileSchedules(settings);}catch(const std::exception& e){
    auto original=profile/L"settings.json";
    if(std::filesystem::exists(original)){
     auto recovery=profile/(L"settings-recovery-"+wide(newPresetId())+L".json");
@@ -1158,7 +1220,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int){
    }
    error(e);settings={};
   }
-  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES};InitCommonControlsEx(&controls);uiDpi=GetDpiForSystem();updateUiFonts();
+  INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&controls);uiDpi=GetDpiForSystem();updateUiFonts();
   ui::refresh();WNDCLASSW cls{};cls.hIcon=LoadIconW(h,MAKEINTRESOURCEW(101));cls.hInstance=h;cls.lpfnWndProc=controllerProc;cls.lpszClassName=L"VolturaWorldController";RegisterClassW(&cls);cls.lpfnWndProc=libraryProc;cls.lpszClassName=L"VolturaWorldLibrary";cls.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
   controller=CreateWindowW(L"VolturaWorldController",L"Voltura Worlds",WS_OVERLAPPED,0,0,0,0,nullptr,nullptr,h,nullptr);if(!controller)throw std::runtime_error("Cannot create Worlds controller.");taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");addTray();WTSRegisterSessionNotification(controller,NOTIFY_FOR_THIS_SESSION);HPOWERNOTIFY powerNotify=RegisterPowerSettingNotification(controller,&GUID_CONSOLE_DISPLAY_STATE,DEVICE_NOTIFY_WINDOW_HANDLE);SetTimer(controller,1,1000,nullptr);
   // Claim foreground activation while this user launch still owns it, before

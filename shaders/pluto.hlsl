@@ -21,7 +21,10 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float limb=pow(1-saturate(n.z),5);
  float3 haze=float3(.11,.28,.52)*density*day;
  // Exposure is compensated for wallpaper readability at Pluto's distance.
- float3 surface=albedo*diffuse*1.9+haze*limb*.14;
+ // Forward-lit frost and fine blue haze near the limb.
+ float frost=smoothstep(.22,.62,albedo.r)*pow(1.-saturate(view),2)*mu0;
+ haze*=1.+.18*detail*limb*cos(length(q)*420.)*saturate(1.-fwidth(length(q))*55.);
+ float3 surface=albedo*diffuse*(1.9+.38*frost)+haze*limb*.17;
  float audio=movement>0?1+reaction*saturate(energy)*.04:1;
  float alpha=lerp(shell*day*saturate(density*.35),1,disc)*coverage;
  float3 premult=surface*disc+haze*shell*.25*(1-disc);

@@ -4,29 +4,8 @@
 #include <iterator>
 #include <string_view>
 
+#include "scene_catalog.h"
 namespace worlds::shellmenu {
-// String IDs are the IPC contract; scene enum values and array offsets are not.
-struct Visualization { Scene scene; const wchar_t* name; const wchar_t* id; bool solar=false; };
-inline constexpr Visualization visualizations[]={
- {Scene::Aurora,L"Aurora",L"aurora"},{Scene::Orbit,L"Orbit",L"orbit"},
- {Scene::Mars,L"Mars",L"mars",true},{Scene::Earth,L"Earth",L"earth",true},
- {Scene::Moon,L"Moon",L"moon",true},{Scene::Jupiter,L"Jupiter",L"jupiter",true},
- {Scene::Saturn,L"Saturn",L"saturn",true},{Scene::Mercury,L"Mercury",L"mercury",true},
- {Scene::Venus,L"Venus",L"venus",true},{Scene::Neptune,L"Neptune",L"neptune",true},
- {Scene::Uranus,L"Uranus",L"uranus",true},{Scene::Pluto,L"Pluto",L"pluto",true},
- {Scene::Sun,L"Sun",L"sun",true},{Scene::Smoke,L"Smoke",L"smoke"},
- {Scene::Bloom,L"Bloom",L"bloom"},{Scene::Silk,L"Silk",L"silk"},
- {Scene::Eclipse,L"Eclipse",L"eclipse"},{Scene::Lattice,L"Lattice",L"lattice"},
- {Scene::Drift,L"Drift",L"drift"},{Scene::Contour,L"Contour",L"contour"},
- {Scene::PlasticMetal,L"Plastic metal",L"plastic-metal"},{Scene::Ripples,L"Ripples",L"ripples"},
- {Scene::ForestWater,L"Forest Water",L"forest-water"},
- {Scene::TropicalParadise,L"Tropical Paradise",L"tropical-paradise"},
- {Scene::TropicalIsland,L"Tropical Island",L"tropical-island"},
- {Scene::SwedishChristmas,L"Swedish Christmas",L"swedish-christmas"},
- {Scene::SolarSystemJourney,L"Solar System Journey",L"solar_system_journey",true},
- {Scene::Off,L"Random",L"random"},{Scene::Off,L"Random Solar System",L"random-solar"},
- {Scene::Off,L"Off",L"off"},{Scene::Video,L"Imported video",L"video"}
-};
 inline constexpr const wchar_t* solarOrder[]={L"sun",L"mercury",L"venus",L"earth",L"moon",L"mars",L"jupiter",L"saturn",L"uranus",L"neptune",L"pluto"};
 inline constexpr UINT invokeMessage=WM_APP+40;
 inline constexpr DWORD protocolVersion=1,requestMagic=0x56574D31;

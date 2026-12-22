@@ -7,15 +7,15 @@ float3 uranusClouds(float3 n){
  float3 p=uranusRY(n,frac(t/900)*(2*uranusPi)+wind);
  float latitude=asin(clamp(n.y,-1,1));
  float bands=sin(latitude*19+.16*sin(latitude*37))*.65+sin(latitude*42)*.35;
- float broad=fbm(p*5+float3(7,3,11))-.5;
- float fine=fbm(p*27+float3(13,1,5))-.5;
- float variation=bands*.035*flow+broad*.065+fine*.045*detail;
+ float broad=cloudNoise(p*5+float3(7,3,11))-.5;
+ float fine=cloudNoise(p*27+float3(13,1,5))-.5;
+ float variation=bands*.042*flow+broad*.065+fine*.045*detail;
  // Assigned infrared colors, with the bright seasonal northern hood and
  // a softer edge around its central cap. This is not a global Webb texture.
  float hood=smoothstep(.55,.90,n.y+.018*broad);
  float cap=smoothstep(.91,.993,n.y+.006*fine);
  float3 base=float3(.18,.31,.70)*(1+variation);
- return base+hood*float3(.18,.22,.21)+cap*float3(.66,.65,.49);
+ return base+hood*float3(.18,.22,.21)*(1.+.045*fine)+cap*float3(.66,.65,.49);
 }
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float2 q=uranusScreen(uv);
@@ -56,7 +56,7 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  if(spare1.x>1.5&&spare1.x<2.5)return float4(coverage.xxx,1);
  if(spare1.x>2.5)return float4((diffuse*coverage).xxx,1);
  float3 ringColor=lerp(float3(.43,.48,.66),float3(.65,.83,1),smoothstep(1.55,2.0,ringR));
- float3 ring=ringColor*ringAlpha*(1+audio);
+ float3 ring=ringColor*ringAlpha*(.93+.07*smoothstep(1.45,2.,ringR)+audio);
  // The near ring can pass in front of the atmosphere; the far ring
  // is occluded by the globe. Return straight alpha for the scene pipeline.
  premult=ringT<globeT?ring+premult*(1-ringAlpha):premult+ring*(1-alpha);

@@ -17,7 +17,7 @@ float3 contourTint(float height) {
 }
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float2 p=(pixel.xy-resolution*.5)/resolution.y;
- float t=time*movement*(.3+.7*flow);
+ float t=time*movement*.3+.7*flowClock();
  float audio=saturate(reaction*(.6*energy+.25*bass+.15*mid))*step(.0001,movement);
  float2 q=p*3.+float2(.12*sin(t*.12),t*.027);
  float2 warp=float2(sin(q.y*1.5+t*.08),cos(q.x*1.7-t*.06));
@@ -41,6 +41,8 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  // Wider major contours give a quiet hierarchy instead of a uniform wire field.
  float majorDistance=abs(frac(bands*.2+.5)-.5)*5;
  float major=1-smoothstep(thickness*1.7,thickness*1.7+aa,majorDistance);
- c+=lerp(tint,float3(.72,.68,.48),.15)*major*.19;
+ float ridge=saturate(dot(normal,normalize(float3(.65,.31,.48))));
+ c+=lerp(tint,float3(.72,.68,.48),.22)*major*(.13+.14*ridge);
+ c*=1.-.11*(1.-relief)*smoothstep(.12,.48,majorDistance);
  return float4(tone(c),1);
 }

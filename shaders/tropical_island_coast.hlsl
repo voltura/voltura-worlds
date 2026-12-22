@@ -11,5 +11,5 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  [branch]if(p.y<.49)return 0.;
  float audio=saturate(reaction*(energy*.6+bass*.4))*step(.0001,movement)*step(.0001,flow);
  float strength=turbulence*(1.+audio*.18);
- return float4(coastRender(p,time*movement*flow,strength),1);
+ return float4(coastRender(p,flowClock(),strength),1);
 }

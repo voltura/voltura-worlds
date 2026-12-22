@@ -3,7 +3,7 @@
 // Bounded, asset-free sculptures. The camera is fitted to the shorter display
 // dimension, so portrait and ultrawide displays retain the same clear margins.
 float2 sculptureRotate(float2 p,float angle){float s=sin(angle),c=cos(angle);return float2(c*p.x-s*p.y,s*p.x+c*p.y);}
-float sculptureClock(){return time*movement*(.35+.65*flow);}
+float sculptureClock(){return time*movement*.35+.65*flowClock();}
 float sculptureAudio(){return saturate(energy*.55+bass*.3+mid*.1+treble*.05)*reaction*min(movement,1);}
 float sculptureSmoothMin(float a,float b,float k){float h=saturate(.5+.5*(b-a)/k);return lerp(b,a,h)-k*h*(1-h);}
 
@@ -95,9 +95,15 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
   result=base*(.035+.65*diffuse)+lerp(float3(.32,.44,.50),colorA(),.55)*pow(saturate(dot(reflect(-light,n),-rd)),24+detail*12)*.8;
   result+=colorA()*(.10+.12*audio)*fresnel;
   // A second, broad fill reveals the inside walls without expensive shadows.
+  float cavity=saturate(.9-length(pos));
+  result*=1.-.37*cavity*(1.-diffuse);
   result+=base*.065*saturate(dot(n,normalize(float3(.7,-.3,.2))));
 #else
-  result=sculptureEnvironment(reflect(rd,n))*(.82+.18*fresnel);
+  float3 reflected=reflect(rd,n);
+  float polish=.5+.5*sin(dot(pos,float3(13.,6.,11.)));
+  float sheen=pow(saturate(dot(reflected,normalize(float3(-.25,.84,.32)))),48.);
+  result=sculptureEnvironment(reflected)*(.80+.2*fresnel+.033*polish);
+  result+=float3(.12,.16,.19)*sheen*(.45+.55*polish);
   result*=lerp(float3(.8,.88,.97),.4+colorA()*.65,.2);
   result+=colorB()*audio*.10*(.2+fresnel);
 #endif

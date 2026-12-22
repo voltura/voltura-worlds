@@ -44,6 +44,8 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
   // Two staggered backtraces retire at zero weight, bounding distortion
   // without a reversing wind or a visible reset. Age is centered to keep
   // both maps close to the source and retain fine cloud structure.
+  // Preserve the observed band drift while varying shear at jet boundaries.
+  wind*=1+.14*sin(bodyNormal.y*89.+sin(jupiterClock()*.033)*.5)*detail;
   float phase=frac(jupiterClock()/80),other=frac(phase+.5);
   float weight=.5-.5*cos(2*jupiterPi*phase);
   float4 first=jupiterCloudSample(jupiterCloudUV(coord,wind,(phase-.5)*80));
@@ -67,7 +69,7 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float tau=.012*density*(.5+.5*clouds.a);
  float3 color=0;
  if(coverage>0){
-  float3 albedo=clouds.rgb;
+  float3 albedo=clouds.rgb*(1+.095*(clouds.a-.5)*detail);
   float incoming=exp(-tau*jupiterColumn(mu)),outgoing=exp(-tau*jupiterColumn(muView));
   color=albedo*(max(mu,0)*sun/jupiterPi)*incoming*outgoing*jupiterSolar;
   // Cheap curvature-bounded aerosol column above the opaque cloud deck.

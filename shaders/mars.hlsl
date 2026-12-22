@@ -44,7 +44,8 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float3 n=float3(q,sqrt(max(1-r2,.000001)));
  n=normalize(n);
  float3 body=marsToBody(n);
- float dust=1+turbulence*.12*(noise(body*11+marsClock()*.0004)-.5);
+ float veil=noise(body*float3(9,22,9)+float3(marsClock()*.0012,0,0));
+ float dust=1+turbulence*(.20*(veil-.5)+.055*smoothstep(.6,.81,veil));
  float extinction=5*density*dust;
  float longitude=atan2(body.z,body.x),latitude=asin(clamp(body.y,-1,1));
  float2 coord=float2(longitude/(2*marsPi)+.5,.5-latitude/marsPi);
@@ -75,15 +76,19 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  // of the opaque globe, or the complete limb chord outside the surface.
  float zOuter=sqrt(max(outer*outer-r2,0));
  float zInner=r2<1?sqrt(max(1-r2,0)):-zOuter;
- float stride=max(zOuter-zInner,0)/32;
+ // Spend the full integration budget on the long grazing paths.
+ float path=max(zOuter-zInner,0);
+ int samples=materialQuality()>1.5?32:(materialQuality()>.5?24:16);
+ if(path>.14)samples=32;
+ float stride=path/samples;
  float optical=0;float3 scattering=0;
  float audio=movement>0?reaction*saturate(energy)*.08:0;
  // Light travels from the Sun along -light and exits towards the observer.
  // Dust is forward-scattering; the current gibbous view mostly backscatters.
  float cosScatter=-light.z,g=.6;
  float phase=(1-g*g)/pow(1+g*g-2*g*cosScatter,1.5);
- float3 scatterColor=float3(.72,.43,.22)*(.35+.65*phase);
- [unroll]for(int i=0;i<32;i++){
+ float3 scatterColor=lerp(float3(.69,.38,.195),float3(.83,.56,.31),veil)*(.35+.65*phase);
+ [loop]for(int i=0;i<samples;i++){
   float3 position=float3(q,zOuter-(i+.5)*stride);
   float height=max(length(position)-1,0);
   float air=exp(-height/.0032)*density;

@@ -42,9 +42,13 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
                   *smoothstep(.528,.548,p.x)*(1.-smoothstep(.615,.634,p.x));
  float white=smoothstep(.12,.48,min(original.r,min(original.g,original.b)));
  float fall=fallRegion*white;
- float waterfallTime=t*(.7+flow*.8);
- float streams=noise(float3(p.x*560.,p.y*115.-waterfallTime*13.,3.));
- float fine=noise(float3(p.x*1100.,p.y*280.-waterfallTime*29.,9.));
+ float waterfallTime=t*.7+flowClock()*.8;
+ float streams=.5,fine=.5;
+ [branch]if(fall>.0001){
+ streams=noise(float3(p.x*560.,p.y*115.-waterfallTime*13.,3.));
+ fine=noise(float3(p.x*1100.,p.y*280.-waterfallTime*29.,9.));
+ streams=lerp(streams,fine,.13*detail);
+ }
  float2 fallOffset=float2(sin(p.y*110.-waterfallTime*10.)*.001,
                          (streams-.5)*.008)*fall;
  float3 c=photograph(p+leafOffset+waterOffset*pool+fallOffset);
@@ -57,13 +61,19 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float waves=ring*exp(-radius*9.)*pool;
  c+=float3(.032,.052,.047)*(waves*turbulence+pool*(sin(a+b)*.07)*detail);
  float mist=oval(p,float2(.574,.619),float2(.13,.028));
+ [branch]if(mist>.001){
  float spray=noise(float3(p*float2(78.,180.)+float2(-t*.7,-t*1.3),5.));
- c=lerp(c,float3(.72,.83,.79),mist*(.025+.065*spray)*saturate(flow));
+ c=lerp(c,float3(.72,.83,.79),mist*(.035+.085*spray)*saturate(flow));
+ float froth=smoothstep(.54,.84,spray+.09*ring);
+ c+=float3(.14,.16,.15)*mist*froth*flow*detail;
+ }
+ float ringEcho=sin(radius*161.-waterfallTime*4.3+2.*sin(impact.x*17.));
+ c+=float3(.009,.016,.018)*pool*exp(-radius*6.)*ringEcho*detail*turbulence;
  if(palette>.5&&palette<1.5)c*=float3(1.09,1.02,.90);
  else if(palette>1.5&&palette<2.5)c*=float3(.90,1.035,1.10);
  else if(palette>2.5)c=lerp(c,dot(c,float3(.2126,.7152,.0722)).xxx,.20)*.88;
  // Compensate for the shared exponential display shoulder while retaining the
  // source photograph's exposure. Input is decoded from sRGB by the texture view.
  c=-log(max(1.-min(c,.98),.02));
- return float4(tone(c),1);
+ return float4(artworkOutput(tone(c),uv*resolution),1);
 }

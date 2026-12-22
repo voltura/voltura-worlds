@@ -3,8 +3,8 @@
 101 ICON "../installer/artwork/worlds.ico"
 1 RT_MANIFEST "app.manifest"
 1 VERSIONINFO
- FILEVERSION 0,6,18,0
- PRODUCTVERSION 0,6,18,0
+ FILEVERSION 0,7,0,0
+ PRODUCTVERSION 0,7,0,0
  FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -13,17 +13,33 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "Voltura AB"
    VALUE "FileDescription", "Voltura Worlds"
-   VALUE "FileVersion", "0.6.18.0"
+   VALUE "FileVersion", "0.7.0.0"
    VALUE "InternalName", "VolturaWorlds"
    VALUE "LegalCopyright", "Copyright (c) Voltura AB"
    VALUE "Comments", "Developer: Joakim Skoglund; Website: https://worlds.voltura.se/; Support: https://github.com/voltura/voltura-worlds/issues; Address: Voltura AB, Hästholmsvägen 33, SE-131 71 Nacka, Sweden"
    VALUE "OriginalFilename", "VolturaWorlds.exe"
    VALUE "ProductName", "Voltura Worlds"
-   VALUE "ProductVersion", "0.6.18"
+   VALUE "ProductVersion", "0.7.0"
   END
  END
  BLOCK "VarFileInfo"
  BEGIN
   VALUE "Translation", 0x409, 1200
  END
+END
+
+300 DIALOGEX 0,0,496,346
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Browse Worlds"
+FONT 9,"Segoe UI"
+BEGIN
+ LTEXT "&Collection", -1, 10, 11, 48, 12
+ COMBOBOX 301, 60, 8, 118, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ CTEXT "Use 2 favorites for shuffle or 4 for a daily cycle", 306, 181, 11, 198, 12
+ PUSHBUTTON "Add to favorites", 302, 383, 7, 103, 17
+ CONTROL "",303,"SysListView32",WS_TABSTOP | WS_BORDER | 0x0000014c,10,30,476,278
+ PUSHBUTTON "Shuffle favorites",304,10,317,106,19
+ PUSHBUTTON "Daily cycle…",305,120,317,86,19
+ DEFPUSHBUTTON "Choose World",IDOK,309,317,92,19
+ PUSHBUTTON "Close",IDCANCEL,408,317,78,19
 END

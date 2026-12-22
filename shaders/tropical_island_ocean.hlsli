@@ -222,7 +222,8 @@ float3 coastRender(float2 p,float t,float strength) {
  float lightNoise=.65*noise(float3(lightUV*5.,17.))
                  +.35*noise(float3(coastMaterial(lightUV*1.7)*5.,29.));
  float focus=1.-smoothstep(.025,.12,abs(lightNoise-.52));
- float caustic=1.+.22*(focus-.25)*exp(-depth*.45)*strength*exp(-footprint*footprint*160.);
+ float crossing=1.-smoothstep(.015,.09,abs(lightNoise+.035*sin(lightUV.y*22.+t)-.53));
+ float caustic=1.+.26*(focus+.45*crossing*focus-.30)*exp(-depth*.45)*strength*exp(-footprint*footprint*160.);
  float3 bottomColor=coastSand(bottom.xy,footprint)*caustic*exp(-float3(.15,.06,.035)*depth);
  float3 waterColor=float3(.008,.23,.29);
  float3 transmitted=bottomColor*transmission+waterColor*(1.-transmission);
@@ -232,6 +233,8 @@ float3 coastRender(float2 p,float t,float strength) {
  float3 sun=normalize(float3(-.45,.35,.82));
  water+=float3(1.,.93,.78)*pow(saturate(dot(reflected,sun)),320.)*.9;
  float foam=coastFoam(hit.xy,t,strength,depth,footprint);
+ // Reuse the transported bottom field to break up foam along thin edges.
+ foam=saturate(foam*(1.+.48*(lightNoise-.5)*(1.-foam)));
  float3 foamColor=float3(1.35,1.40,1.32)*(.85+.15*saturate(dot(normal,sun)));
  water=lerp(water,foamColor,foam);
  return lerp(sand,water,wet);

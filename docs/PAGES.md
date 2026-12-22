@@ -8,7 +8,7 @@
 python -m http.server 8080 --bind 127.0.0.1 --directory site
 ```
 
-Visit `http://127.0.0.1:8080`. Stop the server with Ctrl+C when finished. Verify all 27 scene choices, play/pause, fullscreen, narrow layouts, keyboard focus and reduced-motion behavior. Visitors who prefer reduced motion see a still until they choose Play.
+Visit `http://127.0.0.1:8080`. Stop the server with Ctrl+C when finished. Verify all 27 scene choices, play/pause, fullscreen, narrow layouts, keyboard focus and reduced-motion behavior. Motion stays enabled unless the visitor pauses it.
 
 ## Native media
 
@@ -30,7 +30,7 @@ Solar System Journey records eight seconds of the approach to Uranus at normal s
 
 The social preview is regenerated after capture. To regenerate only that preview from existing native posters, use `--social-only`.
 
-Intermediate frames and metrics stay in ignored `artifacts/site-media/`. Encoded MP4s and JPEG posters live in `site/assets/`. Artwork credits follow [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) and the linked asset notices.
+Intermediate frames and metrics use a temporary folder in `artifacts/` that is removed after each scene. Encoded MP4s and JPEG posters live in `site/assets/`. Artwork credits follow [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) and the linked asset notices.
 
 ## Publish
 

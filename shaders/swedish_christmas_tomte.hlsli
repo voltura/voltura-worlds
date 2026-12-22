@@ -62,9 +62,9 @@ void poseTomte(float2 cover,out float4 pose[5]) {
  [unroll]for(int i=0;i<5;i++)pose[i]=0.;
 
  const float period=15.*60.;
- float slot=floor(time/period);
+ float slot=floor(winterElapsed()/period);
  float delay=slot==0.?80.:lerp(75.,195.,hash(float3(slot,19.,6.)));
- float age=time-slot*period-delay;
+ float age=winterElapsed()-slot*period-delay;
  if(age<0.||age>60.)return;
 
  float2 center=artworkCenter(cover);

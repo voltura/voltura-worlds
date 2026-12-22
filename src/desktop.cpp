@@ -13,11 +13,16 @@ std::vector<Monitor> enumerateMonitors(){
   for(const auto& path:state.paths){
    DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};source.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(source),path.sourceInfo.adapterId,path.sourceInfo.id};
    if(DisplayConfigGetDeviceInfo(&source.header)==ERROR_SUCCESS&&!wcscmp(source.viewGdiDeviceName,info.szDevice)){
+    DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
+    target.header={DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,sizeof(target),path.targetInfo.adapterId,path.targetInfo.id};
+    if(DisplayConfigGetDeviceInfo(&target.header)==ERROR_SUCCESS&&target.monitorFriendlyDeviceName[0])
+     monitor.name=target.monitorFriendlyDeviceName;
     monitor.adapter=path.sourceInfo.adapterId;auto rate=path.targetInfo.refreshRate;
     if(rate.Numerator&&rate.Denominator)monitor.refreshHz=double(rate.Numerator)/rate.Denominator;
     break;
    }
   }
+  monitor.name+=L" · "+std::to_wstring(info.rcMonitor.right-info.rcMonitor.left)+L" × "+std::to_wstring(info.rcMonitor.bottom-info.rcMonitor.top);
   state.monitors.push_back(std::move(monitor));return TRUE;
   }catch(...){state.failure=std::current_exception();return FALSE;}
  },reinterpret_cast<LPARAM>(&state));

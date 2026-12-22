@@ -15,7 +15,7 @@ float3 eclipseStars(float2 uv,float amount){
 float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float aspect=resolution.x/resolution.y;
  float2 p=(uv-.5)*float2(aspect,1);
- float t=time*movement*(.2+.8*flow);
+ float t=time*movement*.2+.8*flowClock();
  float audio=saturate(movement*100)*reaction*saturate(bass*.55+energy*.35+treble*.1);
  float quality=saturate(spare0.x*.5);
  // Fit the entire silhouette on narrow displays as well as landscape screens.
@@ -42,7 +42,9 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  else if(palette>=2.5){warm=float3(.34,.4,.53);hot=float3(.76,.86,1);}
  float3 sky=float3(.003,.005,.011);
  sky+=eclipseStars(uv,(.5+.5*detail)*(.75+.25*quality)*(.55+.45*density));
- float3 c=sky+warm*corona*.55+hot*rim*.9;
+ float filaments=sin(71.*a+2.*rays+t*.19+outside*56.);
+ float arc=pow(saturate(.5+.5*filaments),4.)*plume*exp(-outside*78.);
+ float3 c=sky+warm*(corona*.55+.069*arc*detail)+hot*rim*.9;
  float disk=1-smoothstep(-aa,aa,edge);
  // The opaque body masks the corona and stars without a hard raster edge.
  float sphere=sqrt(saturate(1-r*r/max(.0001,radius*radius)));

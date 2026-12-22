@@ -1,5 +1,4 @@
 #include "renderer.h"
-#include "smoke_detail_cache.h"
 #include <fstream>
 #include <cstring>
 namespace worlds {
@@ -15,12 +14,20 @@ void Renderer::makeFineAtlas(){
  d.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;make(d,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,fineForward_);d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
  d.Width=d.Height=d.DepthOrArraySize=UINT16(densityGridSize());d.Flags=D3D12_RESOURCE_FLAG_NONE;make(d,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,fineCoarseHistory_);
  auto upload=[&](const void* bytes,size_t count,ComPtr<ID3D12Resource>& r){D3D12_RESOURCE_DESC b{};b.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;b.Width=count;b.Height=1;b.DepthOrArraySize=b.MipLevels=1;b.SampleDesc.Count=1;b.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;make(b,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ,r);void* p{};D3D12_RANGE none{};check(r->Map(0,&none,&p),"Map fine atlas table");std::memcpy(p,bytes,count);r->Unmap(0,nullptr);};
- struct Page{uint32_t slot;float blend;};std::vector<Page> pages(32*32*32,Page{UINT_MAX,0});std::vector<uint32_t> destinations(slots,UINT_MAX);SmokeDetailCache cache(32*32*32,slots);
+ struct Page{uint32_t slot;float blend;};std::vector<Page> pages(32*32*32,Page{UINT_MAX,0});std::vector<uint32_t> destinations(slots,UINT_MAX);
  // Fixed capture regions; front mode covers more of the visible composition.
  unsigned x0=fineAtlasFront_?8:12,x1=fineAtlasFront_?24:20;
  unsigned y0=fineAtlasFront_?4:12,y1=fineAtlasFront_?28:20;
  unsigned z0=fineAtlasFront_?8:12,z1=fineAtlasFront_?18:20;
- for(unsigned z=z0;z<z1;z++)for(unsigned y=y0;y<y1;y++)for(unsigned x=x0;x<x1;x++){unsigned page=x+32*(y+32*z);auto handle=cache.acquire(page).value();pages[page]={handle.slot,1};destinations[handle.slot]=page;}
+ // The entire region is published once. Every page is unique and stays
+ // resident for this atlas lifetime, in the same row-major order as before.
+ if(x1>32||y1>32||z1>32||(x1-x0)*(y1-y0)*(z1-z0)>slots)
+  throw std::runtime_error("Fine atlas region exceeds available pages");
+ unsigned slot=0;
+ for(unsigned z=z0;z<z1;++z)for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){
+  unsigned page=x+32*(y+32*z);
+  pages[page]={slot,1};destinations[slot++]=page;
+ }
  upload(pages.data(),pages.size()*sizeof(Page),finePages_);upload(destinations.data(),destinations.size()*4,fineDestinations_);
  D3D12_SHADER_RESOURCE_VIEW_DESC texture{};texture.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;texture.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;texture.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE3D;texture.Texture3D.MipLevels=1;
  auto structured=[&](ID3D12Resource* r,unsigned index,unsigned count,unsigned stride){D3D12_SHADER_RESOURCE_VIEW_DESC s{};s.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;s.ViewDimension=D3D12_SRV_DIMENSION_BUFFER;s.Buffer.NumElements=count;s.Buffer.StructureByteStride=stride;device_->CreateShaderResourceView(r,&s,cpu(index));};

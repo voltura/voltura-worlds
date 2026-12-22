@@ -33,6 +33,8 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  // lighting perturbation before the finite solar-disc cutoff.
  float slope=clamp(dot(bump,light)-mu,-.15,.15);
  float incidence=max(mu0+slope*smoothstep(0,.08,mu0),0)*solarDisc(mu);
+ float relief=1.-smoothstep(.02,.44,mu0);
+ albedo*=1.+relief*clamp(slope*1.35,-.19,.13);
  float diffuse=incidence*(.45+.55/max(mu0+muView,.08));
  float audio=movement>0?reaction*saturate(energy)*.035:0;
  // Cinematic exposure preserves detail under strong distance-based sunlight.

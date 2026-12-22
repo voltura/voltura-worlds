@@ -70,17 +70,18 @@ WorldPackage readPackage(const std::filesystem::path& file){
  }
  if(pos!=end||lastLocal!=central||!files.contains("manifest.json")||!files.contains("preview.png")||files.at("manifest.json").size()>65536)throw std::runtime_error("Invalid package layout");
  auto j=nlohmann::json::parse(files.at("manifest.json"));if(j.at("format")!="voltura-world"||j.at("version")!=1)throw std::runtime_error("Unsupported World version");
- const std::set<std::string> keys={"format","version","title","description","attribution","scene","reaction","parameters","fit"};for(auto it=j.begin();it!=j.end();++it)if(!keys.contains(it.key()))throw std::runtime_error("Unknown manifest field");
+ const std::set<std::string> keys={"format","version","title","description","attribution","scene","reaction","parameters","fit","winterControls"};for(auto it=j.begin();it!=j.end();++it)if(!keys.contains(it.key()))throw std::runtime_error("Unknown manifest field");
  auto integer=[](const nlohmann::json& value,int low,int high){if(!value.is_number_integer()||value<low||value>high)throw std::runtime_error("Invalid World integer");return value.get<int>();};
  WorldPackage p;p.title=j.at("title");p.description=j.value("description",std::string{});p.attribution=j.value("attribution",std::string{});p.assignment.scene=parseScene(j.at("scene"));p.assignment.reaction=Reaction(integer(j.at("reaction"),0,2));p.assignment.fit=j.value("fit",false);
  auto values=j.at("parameters");const std::set<std::string> parameterKeys={"brightness","movement","detail","flow","turbulence","density","strength","palette"};for(auto it=values.begin();it!=values.end();++it)if(!parameterKeys.contains(it.key()))throw std::runtime_error("Unknown scene parameter");
  p.assignment.params={values.at("brightness"),values.at("movement"),values.at("detail"),values.at("flow"),values.at("turbulence"),values.at("density"),values.at("strength"),integer(values.at("palette"),0,3)};
- p.preview=std::move(files.at("preview.png"));if(files.contains("video.mp4"))p.video=std::move(files.at("video.mp4"));validate(p);return p;
+ p.preview=std::move(files.at("preview.png"));if(files.contains("video.mp4"))p.video=std::move(files.at("video.mp4"));validate(p);if(!j.value("winterControls",false))migrateWinter(p.assignment);return p;
 }
 void writePackage(const std::filesystem::path& file,const WorldPackage& p){
  if(p.assignment.scene==Scene::Video&&p.assignment.videoSettings!=VideoSettings{})throw std::runtime_error("Video positioning and speed require World package version 2.");
  if(p.assignment.scene==Scene::Video&&!legacyAvcMp4(p.video))throw std::runtime_error("World version 1 supports only SDR H.264 MP4 video.");
  validate(p);const auto& a=p.assignment;const auto& v=a.params;nlohmann::json j={{"format","voltura-world"},{"version",1},{"title",p.title},{"description",p.description},{"attribution",p.attribution},{"scene",sceneName(a.scene)},{"reaction",int(a.reaction)},{"fit",a.fit},{"parameters",{{"brightness",v.brightness},{"movement",v.movement},{"detail",v.detail},{"flow",v.flow},{"turbulence",v.turbulence},{"density",v.density},{"strength",v.strength},{"palette",v.palette}}}};
+ if(a.scene==Scene::SwedishChristmas)j["winterControls"]=true;
  auto text=j.dump(2);std::map<std::string,std::span<const unsigned char>> files{{"manifest.json",{reinterpret_cast<const unsigned char*>(text.data()),text.size()}},{"preview.png",p.preview}};if(a.scene==Scene::Video)files["video.mp4"]=p.video;
  size_t capacity=22;for(const auto& [name,data]:files){if(data.size()>limit)throw std::runtime_error("Package exceeds 100 MiB");capacity+=76+2*name.size()+data.size();if(capacity>limit)throw std::runtime_error("Package exceeds 100 MiB");}
  // Borrow immutable input and reserve the final ZIP once, avoiding a second

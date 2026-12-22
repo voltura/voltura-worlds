@@ -22,7 +22,19 @@ inline LRESULT CALLBACK sliderPaint(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PT
   int dpi=GetDpiForWindow(hwnd),x=(thumb.left+thumb.right)/2,y=(thumb.top+thumb.bottom)/2,thickness=std::max(2,MulDiv(2,dpi,96)),radius=MulDiv(7,dpi,96);
   RECT track{channel.left,y-thickness,channel.right,y+thickness};auto brush=CreateSolidBrush(border);FillRect(dc,&track,brush);DeleteObject(brush);
   track.right=x;brush=CreateSolidBrush(IsWindowEnabled(hwnd)?accent:muted);FillRect(dc,&track,brush);auto old=SelectObject(dc,brush);auto pen=SelectObject(dc,GetStockObject(NULL_PEN));Ellipse(dc,x-radius,y-radius,x+radius,y+radius);SelectObject(dc,old);SelectObject(dc,pen);DeleteObject(brush);
-  if(GetFocus()==hwnd){InflateRect(&client,-1,-1);brush=CreateSolidBrush(border);FrameRect(dc,&client,brush);DeleteObject(brush);}
+  if(GetFocus()==hwnd||GetCapture()==hwnd){
+   // Keep the numeric value away from the thumb and leave the native slider
+   // range intact for Narrator and keyboard operation.
+   auto value=std::to_wstring(SendMessageW(hwnd,TBM_GETPOS,0,0))+L"%";
+   RECT label=client;
+   const int width=MulDiv(53,dpi,96);
+   if(x>client.right/2)label.right=label.left+width;else label.left=label.right-width;
+   FillRect(dc,&label,backgroundBrush);
+   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,foreground);
+   auto previousFont=SelectObject(dc,(HFONT)SendMessageW(hwnd,WM_GETFONT,0,0));
+   DrawTextW(dc,value.c_str(),-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+   if(previousFont)SelectObject(dc,previousFont);
+   InflateRect(&client,-1,-1);brush=CreateSolidBrush(accent);FrameRect(dc,&client,brush);DeleteObject(brush);}
   if(msg==WM_PAINT)EndPaint(hwnd,&ps);return 0;
  }
  auto result=DefSubclassProc(hwnd,msg,w,l);

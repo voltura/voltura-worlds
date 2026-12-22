@@ -1,3 +1,5 @@
+#include "render_bindings.h"
+#include "scene_catalog.h"
 #include "renderer.h"
 #include "video.h"
 #include "dds.h"
@@ -86,7 +88,7 @@ Renderer::Renderer(HWND hwnd,unsigned w,unsigned h,const std::filesystem::path& 
  }
  D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;hd.NumDescriptors=7;check(device_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&rtv_)),"Create render views");rtvStride_=device_->GetDescriptorHandleIncrementSize(hd.Type);
  hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_DSV;hd.NumDescriptors=2;check(device_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&dsv_)),"Create depth views");
- hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;hd.NumDescriptors=429;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;check(device_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&views_)),"Create scene descriptors");descriptorStride_=device_->GetDescriptorHandleIncrementSize(hd.Type);
+ hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;hd.NumDescriptors=binding::heapSize;hd.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;check(device_->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&views_)),"Create scene descriptors");descriptorStride_=device_->GetDescriptorHandleIncrementSize(hd.Type);
  check(device_->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence_)),"Create fence");event_=CreateEventW(nullptr,FALSE,FALSE,nullptr);if(!event_)throw std::runtime_error("Cannot create GPU wait event");
  for(auto& f:frames_)check(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&f.allocator)),"Create frame allocator");
  check(device_->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,frames_[0].allocator.Get(),nullptr,IID_PPV_ARGS(&list_)),"Create command list");list_->Close();
@@ -164,12 +166,17 @@ void Renderer::loadPipelines(const Assignment& assignment){
   pipeline(alignedBloom()?L"bloom_aligned.cso":L"bloom.cso",false,false,bloom);
   if(statistics)pipeline(L"body_statistics.cso",false,true,bodyCard,true,1,false,format);
  }
- if(scene==Scene::ForestWater){pipeline(L"forest_water.cso",false,false,forestWater_);}
+ if(scene==Scene::ForestWater){
+  pipeline(L"forest_water.cso",false,false,forestWater_);
+  pipeline(L"forest_water.cso",false,false,forestSdr_,true);
+ }
  if(scene==Scene::SwedishChristmas){
+  pipeline(L"swedish_christmas.cso",false,false,winterSdr_,true,1,false,DXGI_FORMAT_R8G8B8A8_UNORM,L"swedish_christmas_vs.cso");
+  pipeline(L"swedish_christmas_snow.cso",false,true,snowSdr_,true,1,false,DXGI_FORMAT_R8G8B8A8_UNORM,L"swedish_christmas_snow_vs.cso");
   pipeline(L"swedish_christmas.cso",false,false,swedishChristmas_,false,1,false,DXGI_FORMAT_UNKNOWN,L"swedish_christmas_vs.cso");
   pipeline(L"swedish_christmas_snow.cso",false,true,swedishChristmasSnow_,false,1,false,DXGI_FORMAT_UNKNOWN,L"swedish_christmas_snow_vs.cso");
  }
- if(scene==Scene::TropicalParadise){pipeline(L"tropical_paradise.cso",false,false,tropicalParadise_);}
+ if(scene==Scene::TropicalParadise){pipeline(L"tropical_paradise.cso",false,false,tropicalParadise_);pipeline(L"tropical_paradise.cso",false,false,paradiseSdr_,true);}
  if(scene==Scene::TropicalIsland){pipeline(L"tropical_island.cso",false,false,tropicalIsland_);}
  if(scene==Scene::TropicalIsland){pipeline(L"tropical_island_coast.cso",false,false,islandCoastPipeline_);}
  if(scene==Scene::TropicalIsland){pipeline(L"tropical_island_composite.cso",false,false,islandComposite_);}
@@ -299,20 +306,18 @@ bool Renderer::ready(){
  if(latency_&&!frameLatencyReady_)frameLatencyReady_=WaitForSingleObject(latency_,0)==WAIT_OBJECT_0;
  return !latency_||frameLatencyReady_;
 }
-ID3D12Resource* Renderer::textureIdentity(unsigned slot)const{auto it=assetSlots_.find(slot);return it==assetSlots_.end()?nullptr:it->second;}
 bool Renderer::cachedTexture(const std::wstring& key,ComPtr<ID3D12Resource>& texture,unsigned slot){
  auto found=context_->textures.find(key);if(found==context_->textures.end())return false;
  auto lease=found->second.lock();if(!lease)return false;
- texture=lease->resource;if(!textureLeases_.contains(texture.Get()))assetBytes_+=lease->bytes;textureLeases_[texture.Get()]=lease;assetSlots_[slot]=texture.Get();
+ texture=lease->resource;if(!textureLeases_.contains(texture.Get()))assetBytes_+=lease->bytes;textureLeases_[texture.Get()]=lease;
  auto desc=texture->GetDesc();D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=desc.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=desc.MipLevels;device_->CreateShaderResourceView(texture.Get(),&srv,cpu(slot));return true;
 }
-void Renderer::retainTexture(const std::wstring& key,const ComPtr<ID3D12Resource>& texture,unsigned slot){
+void Renderer::retainTexture(const std::wstring& key,const ComPtr<ID3D12Resource>& texture){
  auto lease=std::make_shared<SharedTexture>();lease->resource=texture;auto desc=texture->GetDesc();lease->bytes=device_->GetResourceAllocationInfo(0,1,&desc).SizeInBytes;
- context_->textures[key]=lease;textureLeases_[texture.Get()]=lease;assetSlots_[slot]=texture.Get();assetBytes_+=lease->bytes;
+ context_->textures[key]=lease;textureLeases_[texture.Get()]=lease;assetBytes_+=lease->bytes;
 }
 void Renderer::releaseAsset(ComPtr<ID3D12Resource>& texture){
  auto raw=texture.Get();if(!raw)return;
- for(auto it=assetSlots_.begin();it!=assetSlots_.end();)if(it->second==raw)it=assetSlots_.erase(it);else ++it;
  if(auto it=textureLeases_.find(raw);it!=textureLeases_.end()){assetBytes_-=it->second->bytes;textureLeases_.erase(it);}texture.Reset();context_->sharedTextureBytes();
 }
 void Renderer::wait(uint64_t value){
@@ -349,12 +354,14 @@ void Renderer::trimSceneTargets(){
 }
 void Renderer::makeSceneTargets(){
  if(hdr_&&bloomTargets_[0]&&bloomTargets_[1])return;
+ retainedSky_=Scene::Off;
+ nextWinterBloom_=-1;
  idle();hdr_.Reset();for(auto& target:bloomTargets_)target.Reset();
  D3D12_RESOURCE_DESC d{};d.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;d.Width=width_;d.Height=height_;d.DepthOrArraySize=1;d.MipLevels=1;d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;d.SampleDesc.Count=1;d.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
  auto h=heap(D3D12_HEAP_TYPE_DEFAULT);
  check(device_->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&hdr_)),"Create HDR scene target");hdr_->SetName(L"Linear HDR artwork");
  auto hdrView=rtv_->GetCPUDescriptorHandleForHeapStart();hdrView.ptr+=2*rtvStride_;device_->CreateRenderTargetView(hdr_.Get(),nullptr,hdrView);
- D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=d.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;device_->CreateShaderResourceView(hdr_.Get(),&srv,cpu(66));
+ D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=d.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;device_->CreateShaderResourceView(hdr_.Get(),&srv,cpu(binding::scene));
  for(unsigned i=0;i<2;i++){
   d.Width=(width_+3)/4;d.Height=(height_+3)/4;
   check(device_->CreateCommittedResource(&h,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&bloomTargets_[i])),"Create bloom target");bloomTargets_[i]->SetName(i==0?L"Bloom vertical / downsample":L"Bloom horizontal");
@@ -380,7 +387,7 @@ void Renderer::makeIslandCoastTarget(const Assignment& assignment,const FrameDat
  islandCoast_->SetName(L"Coast lighting");islandCoastWidth_=w;islandCoastHeight_=h;islandCoastBytes_=device_->GetResourceAllocationInfo(0,1,&desc).SizeInBytes;
  auto view=rtv_->GetCPUDescriptorHandleForHeapStart();view.ptr+=6*rtvStride_;device_->CreateRenderTargetView(islandCoast_.Get(),nullptr,view);
  D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=desc.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(islandCoast_.Get(),&srv,cpu(425));
+ device_->CreateShaderResourceView(islandCoast_.Get(),&srv,cpu(binding::island+2));
 }
 void Renderer::makeDepthTarget(){
  if(depth_)return;
@@ -431,106 +438,106 @@ void Renderer::makeOrbitTargets(){
 void Renderer::loadStars(bool foreground){
  if(starTexture_&&starForeground_==foreground)return;
  if(starTexture_){idle();releaseAsset(starTexture_);}
- loadDds(foreground?assetDirectory_/L"space"/L"runtime"/L"planet-sky.dds":assetDirectory_/L"orbit"/L"runtime"/L"milkyway-2020.dds",starTexture_,82);
+ loadDds(foreground?assetDirectory_/L"space"/L"runtime"/L"planet-sky.dds":assetDirectory_/L"orbit"/L"runtime"/L"milkyway-2020.dds",starTexture_,binding::sky);
  starForeground_=foreground;
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(83));device_->CreateShaderResourceView(nullptr,&empty,cpu(84));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::sky+1));device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::sky+2));
 }
 void Renderer::loadSaturn(){
  if(saturnColor_)return;
  loadStars(true);
- loadDds(assetDirectory_/L"saturn"/L"runtime"/L"saturn-color.dds",saturnColor_,405);
+ loadDds(assetDirectory_/L"saturn"/L"runtime"/L"saturn-color.dds",saturnColor_,binding::saturn);
  D3D12_SHADER_RESOURCE_VIEW_DESC srv{};auto desc=starTexture_->GetDesc();srv.Format=desc.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=desc.MipLevels;
- device_->CreateShaderResourceView(starTexture_.Get(),&srv,cpu(406));
- srv.Format=DXGI_FORMAT_R8G8B8A8_UNORM;srv.Texture2D.MipLevels=1;device_->CreateShaderResourceView(nullptr,&srv,cpu(407));
+ device_->CreateShaderResourceView(starTexture_.Get(),&srv,cpu(binding::saturn+1));
+ srv.Format=DXGI_FORMAT_R8G8B8A8_UNORM;srv.Texture2D.MipLevels=1;device_->CreateShaderResourceView(nullptr,&srv,cpu(binding::saturn+2));
 }
 void Renderer::loadJupiter(){
  if(jupiterColor_&&jupiterAtmosphere_)return;
  loadStars(true);
  // 402..404 follow Moon; no overlap with other scene tables.
- loadDds(assetDirectory_/L"jupiter"/L"runtime"/L"jupiter-color.dds",jupiterColor_,402);
- loadDds(assetDirectory_/L"jupiter"/L"runtime"/L"jupiter-atmosphere.dds",jupiterAtmosphere_,403);
+ loadDds(assetDirectory_/L"jupiter"/L"runtime"/L"jupiter-color.dds",jupiterColor_,binding::jupiter);
+ loadDds(assetDirectory_/L"jupiter"/L"runtime"/L"jupiter-atmosphere.dds",jupiterAtmosphere_,binding::jupiter+1);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(404));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::jupiter+2));
 }
 void Renderer::loadMoon(){
  if(moonColor_&&moonNormal_&&moonEarth_)return;
  loadStars(true);
  // 399..401 follow Earth, without overlapping any Smoke tables.
- loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-color.dds",moonColor_,399);
- loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-normal.dds",moonNormal_,400);
- loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-earth.dds",moonEarth_,401);
+ loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-color.dds",moonColor_,binding::moon);
+ loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-normal.dds",moonNormal_,binding::moon+1);
+ loadDds(assetDirectory_/L"moon"/L"runtime"/L"moon-earth.dds",moonEarth_,binding::moon+2);
 }
 void Renderer::loadTropicalIsland(){
  if(islandArtwork_&&islandSand_)return;
- loadTexture(assetDirectory_/L"tropical-island"/L"environment.png",islandArtwork_,423,4096);
- loadTexture(assetDirectory_/L"tropical-island"/L"clean-sand.png",islandSand_,424,4096);
+ loadTexture(assetDirectory_/L"tropical-island"/L"environment.png",islandArtwork_,binding::island,4096);
+ loadTexture(assetDirectory_/L"tropical-island"/L"clean-sand.png",islandSand_,binding::island+1,4096);
 }
 void Renderer::loadTropicalParadise(){
  if(tropicalArtwork_)return;
- loadTexture(assetDirectory_/L"tropical-paradise"/L"environment.png",tropicalArtwork_,420,4096);
+ loadTexture(assetDirectory_/L"tropical-paradise"/L"environment.png",tropicalArtwork_,binding::paradise,4096);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(421));device_->CreateShaderResourceView(nullptr,&empty,cpu(422));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::paradise+1));device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::paradise+2));
 }
 void Renderer::loadSwedishChristmas(){
  if(christmasNight_&&christmasDay_&&christmasTomte_)return;
  const auto directory=assetDirectory_/L"swedish-christmas";
- loadTexture(directory/L"night.jpg",christmasNight_,426,4096);
- loadTexture(directory/L"day.jpg",christmasDay_,427,4096);
- loadTexture(directory/L"tomte-walk.png",christmasTomte_,428,288);
+ loadTexture(directory/L"night.jpg",christmasNight_,binding::winter,4096);
+ loadTexture(directory/L"day.jpg",christmasDay_,binding::winter+1,4096);
+ loadTexture(directory/L"tomte-walk.png",christmasTomte_,binding::winter+2,288);
 }
 void Renderer::loadForestWater(){
  if(forestReflection_)return;
- loadTexture(assetDirectory_/L"forest-water"/L"environment.png",forestReflection_,417,4096);
+ loadTexture(assetDirectory_/L"forest-water"/L"environment.png",forestReflection_,binding::forest,4096);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(418));device_->CreateShaderResourceView(nullptr,&empty,cpu(419));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::forest+1));device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::forest+2));
 }
 void Renderer::loadSun(){
  if(sunImage_&&sunProminence_)return;
  // Dedicated three-SRV table following Pluto; no star texture is needed.
- loadDds(assetDirectory_/L"sun"/L"runtime"/L"sun-aia171.dds",sunImage_,414);
- loadDds(assetDirectory_/L"sun"/L"runtime"/L"sun-prominence.dds",sunProminence_,415);
+ loadDds(assetDirectory_/L"sun"/L"runtime"/L"sun-aia171.dds",sunImage_,binding::sun);
+ loadDds(assetDirectory_/L"sun"/L"runtime"/L"sun-prominence.dds",sunProminence_,binding::sun+1);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(416));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::sun+2));
 }
 void Renderer::loadPluto(){
  if(plutoColor_)return;
  loadStars(true);
  // Three contiguous SRVs match the shared root table; unused entries are null.
- loadDds(assetDirectory_/L"pluto"/L"runtime"/L"pluto-color.dds",plutoColor_,411);
+ loadDds(assetDirectory_/L"pluto"/L"runtime"/L"pluto-color.dds",plutoColor_,binding::pluto);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(412));device_->CreateShaderResourceView(nullptr,&empty,cpu(413));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::pluto+1));device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::pluto+2));
 }
 void Renderer::loadMercury(){
  if(mercuryColor_&&mercuryNormal_)return;
  loadStars(true);
- loadDds(assetDirectory_/L"mercury"/L"runtime"/L"mercury-color.dds",mercuryColor_,408);
- loadDds(assetDirectory_/L"mercury"/L"runtime"/L"mercury-normal.dds",mercuryNormal_,409);
+ loadDds(assetDirectory_/L"mercury"/L"runtime"/L"mercury-color.dds",mercuryColor_,binding::mercury);
+ loadDds(assetDirectory_/L"mercury"/L"runtime"/L"mercury-normal.dds",mercuryNormal_,binding::mercury+1);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(410));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::mercury+2));
 }
 void Renderer::loadMars(){
  if(marsColor_&&marsNormal_)return;
  // 393..395 are outside Smoke transport and tracer descriptor ranges.
  loadStars(true);
- loadDds(assetDirectory_/L"mars"/L"runtime"/L"mars-color.dds",marsColor_,393);
- loadDds(assetDirectory_/L"mars"/L"runtime"/L"mars-normal.dds",marsNormal_,394);
+ loadDds(assetDirectory_/L"mars"/L"runtime"/L"mars-color.dds",marsColor_,binding::mars);
+ loadDds(assetDirectory_/L"mars"/L"runtime"/L"mars-normal.dds",marsNormal_,binding::mars+1);
  D3D12_SHADER_RESOURCE_VIEW_DESC empty{};empty.Format=DXGI_FORMAT_R8G8B8A8_UNORM;empty.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;empty.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;empty.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&empty,cpu(395));
+ device_->CreateShaderResourceView(nullptr,&empty,cpu(binding::mars+2));
 }
 void Renderer::loadEarth(){
  if(earthColor_&&earthClouds_&&earthMaterial_)return;
  loadStars(true);
  // Dedicated three-SRV table beyond Mars and all Smoke descriptor ranges.
- loadDds(assetDirectory_/L"earth"/L"runtime"/L"earth-color.dds",earthColor_,396);
- loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-clouds-8192.dds",earthClouds_,397);
- loadDds(assetDirectory_/L"earth"/L"runtime"/L"earth-material.dds",earthMaterial_,398);
+ loadDds(assetDirectory_/L"earth"/L"runtime"/L"earth-color.dds",earthColor_,binding::earth);
+ loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-clouds-8192.dds",earthClouds_,binding::earth+1);
+ loadDds(assetDirectory_/L"earth"/L"runtime"/L"earth-material.dds",earthMaterial_,binding::earth+2);
 }
 void Renderer::loadPlanet(){
  loadStars();
- loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-january.dds",planetTexture_,72);
- loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-clouds-8192.dds",cloudTexture_,73);
- loadTexture(assetDirectory_/L"orbit"/L"earth-night-2016.jpg",nightTexture_,74,4096,true);
+ loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-january.dds",planetTexture_,binding::orbit);
+ loadDds(assetDirectory_/L"orbit"/L"runtime"/L"earth-clouds-8192.dds",cloudTexture_,binding::orbit+1);
+ loadTexture(assetDirectory_/L"orbit"/L"earth-night-2016.jpg",nightTexture_,binding::orbit+2,4096,true);
 }
 void Renderer::loadAurora(){
  if(auroraArtwork_)return;
@@ -540,13 +547,14 @@ void Renderer::loadAurora(){
  srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
  srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
  srv.Texture2D.MipLevels=1;
- device_->CreateShaderResourceView(nullptr,&srv,cpu(69));
- device_->CreateShaderResourceView(nullptr,&srv,cpu(71));
- loadTexture(assetDirectory_/L"aurora"/L"approved-clean-v1.png",auroraArtwork_,70,4096);
+ device_->CreateShaderResourceView(nullptr,&srv,cpu(binding::aurora));
+ device_->CreateShaderResourceView(nullptr,&srv,cpu(binding::aurora+2));
+ loadTexture(assetDirectory_/L"aurora"/L"approved-clean-v1.png",auroraArtwork_,binding::aurora+1,4096);
 }
 void Renderer::loadDds(const std::filesystem::path& file,ComPtr<ID3D12Resource>& texture,unsigned slot){
  if(texture)return;
- auto cacheKey=file.lexically_normal().wstring()+L"/dds";if(cachedTexture(cacheKey,texture,slot))return;
+ const bool compact=compactPlanets_&&slot>=binding::mars&&slot<binding::sun;
+ auto cacheKey=file.lexically_normal().wstring()+(compact?L"/dds/4096":L"/dds");if(cachedTexture(cacheKey,texture,slot))return;
  // File-backed source pages do not duplicate the entire DDS in private memory.
  // Keep the mapping alive until every bounded upload has completed.
  struct SourceMapping {
@@ -561,6 +569,12 @@ void Renderer::loadDds(const std::filesystem::path& file,ComPtr<ID3D12Resource>&
  sourceFile.data=static_cast<const uint8_t*>(MapViewOfFile(sourceFile.mapping,FILE_MAP_READ,0,0,0));
  if(!sourceFile.data)throw std::runtime_error("Cannot read DDS texture");
  auto image=parseDds(std::span<const uint8_t>(sourceFile.data,static_cast<size_t>(length.QuadPart)));
+ // Validate the complete file first. Eco and small Journey projections
+ // upload only the mip suffix, without decoding or recompressing any blocks.
+ if(compact&&image.width>4096&&image.mips.size()>1){
+  image.width/=2;image.height=std::max(1u,image.height/2);
+  image.mips.erase(image.mips.begin());
+ }
  D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D;desc.Width=image.width;desc.Height=image.height;desc.DepthOrArraySize=1;desc.MipLevels=static_cast<UINT16>(image.mips.size());desc.Format=image.format;desc.SampleDesc.Count=1;
  ComPtr<ID3D12Resource> ready;auto hp=heap(D3D12_HEAP_TYPE_DEFAULT);check(device_->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&ready)),"Allocate compressed texture");ready->SetName(file.filename().c_str());
  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(image.mips.size());std::vector<UINT> rows(image.mips.size());UINT64 uploadBytes{};
@@ -593,7 +607,7 @@ void Renderer::loadDds(const std::filesystem::path& file,ComPtr<ID3D12Resource>&
  }
  upload->Unmap(0,nullptr);if(!recording)begin();transition(ready.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);submit();idle();
  D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=desc.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=desc.MipLevels;device_->CreateShaderResourceView(ready.Get(),&srv,cpu(slot));
- texture=std::move(ready);retainTexture(cacheKey,texture,slot);
+ texture=std::move(ready);retainTexture(cacheKey,texture);
 }
 void Renderer::loadTexture(const std::filesystem::path& file,ComPtr<ID3D12Resource>& texture,unsigned slot,unsigned maxWidth,bool grayscale){
  if(texture)return;
@@ -655,7 +669,7 @@ void Renderer::loadTexture(const std::filesystem::path& file,ComPtr<ID3D12Resour
  upload->Unmap(0,nullptr);if(!recording)begin();
  transition(ready.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);submit();idle();
  D3D12_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=desc.Format;srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;srv.Texture2D.MipLevels=desc.MipLevels;device_->CreateShaderResourceView(ready.Get(),&srv,cpu(slot));
- texture=std::move(ready);retainTexture(cacheKey,texture,slot);
+ texture=std::move(ready);retainTexture(cacheKey,texture);
 }
 D3D12_CPU_DESCRIPTOR_HANDLE Renderer::cpu(unsigned index)const {auto h=views_->GetCPUDescriptorHandleForHeapStart();h.ptr+=size_t(index)*descriptorStride_;return h;}
 D3D12_GPU_DESCRIPTOR_HANDLE Renderer::gpu(unsigned index)const {auto h=views_->GetGPUDescriptorHandleForHeapStart();h.ptr+=uint64_t(index)*descriptorStride_;return h;}
@@ -1081,7 +1095,9 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
  loadPipelines(assignment);
  // Video is drawn directly to the presentation buffer. It needs neither the
  // full-resolution FP16 scene nor the two bloom intermediates.
- if(assignment.scene==Scene::Video)trimSceneTargets();
+ const bool directArt=!output_.hdr&&(assignment.scene==Scene::SwedishChristmas||
+  assignment.scene==Scene::ForestWater||assignment.scene==Scene::TropicalParadise);
+ if(assignment.scene==Scene::Video||directArt)trimSceneTargets();
  else makeSceneTargets();
  if(assignment.scene!=Scene::Aurora&&auroraArtwork_){idle();releaseAsset(auroraArtwork_);}
  if(assignment.scene!=Scene::SwedishChristmas&&(christmasNight_||christmasDay_||christmasTomte_)){
@@ -1092,13 +1108,17 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
  Assignment journeyCard;const Assignment* cardAssignment=&assignment;
  if(journey){journeyCard=assignment;cardAssignment=&journeyCard;journeyCard.scene=journeyBodies[tour.stop].scene;journeyCard.showBodyStatistics=assignment.journeyShowBodyStatistics;}
  prepareBodyStatistics(*cardAssignment,int(data.palette));
- if(lastScene_==Scene::SolarSystemJourney&&!journey){
+ const bool compact=(shellmenu::describe(assignment.scene).solar&&assignment.performance.quality==Quality::Eco)||
+  (journey&&assignment.performance.quality==Quality::Auto&&std::min(width_,height_)<=1440);
+ if((lastScene_==Scene::SolarSystemJourney&&!journey)||compact!=compactPlanets_){
+  compactPlanets_=compact;
   idle();
   for(auto* resource:{std::addressof(earthColor_),std::addressof(earthClouds_),std::addressof(earthMaterial_),std::addressof(moonColor_),std::addressof(moonNormal_),std::addressof(moonEarth_),std::addressof(marsColor_),std::addressof(marsNormal_),std::addressof(mercuryColor_),std::addressof(mercuryNormal_),std::addressof(jupiterColor_),std::addressof(jupiterAtmosphere_),std::addressof(saturnColor_),std::addressof(plutoColor_),std::addressof(sunImage_),std::addressof(sunProminence_),std::addressof(starTexture_)})if(*resource)releaseAsset(*resource);
  }
  if(assignment.scene!=Scene::Video&&video_){idle();video_.reset();videoPath_.clear();videoView_=nullptr;videoBytes_=0;}
 
- if(lastScene_!=assignment.scene&&(lastScene_==Scene::Orbit||lastScene_==Scene::Mars||lastScene_==Scene::Earth||lastScene_==Scene::Moon||lastScene_==Scene::Jupiter||lastScene_==Scene::Saturn||lastScene_==Scene::Mercury||lastScene_==Scene::Neptune||lastScene_==Scene::Venus||lastScene_==Scene::Uranus||lastScene_==Scene::Pluto||lastScene_==Scene::Sun||lastScene_==Scene::ForestWater||lastScene_==Scene::TropicalParadise||lastScene_==Scene::TropicalIsland)){
+ if(lastScene_!=assignment.scene&&(lastScene_==Scene::Orbit||bodyFacts(lastScene_)||
+    lastScene_==Scene::ForestWater||lastScene_==Scene::TropicalParadise||lastScene_==Scene::TropicalIsland)){
   idle();
   auto releaseTexture=[&](ComPtr<ID3D12Resource>& texture){
    if(!texture)return;
@@ -1116,7 +1136,8 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
   if(lastScene_==Scene::Jupiter){releaseTexture(jupiterColor_);releaseTexture(jupiterAtmosphere_);}
   if(lastScene_==Scene::Moon){releaseTexture(moonColor_);releaseTexture(moonNormal_);releaseTexture(moonEarth_);}
   if(lastScene_==Scene::Earth){releaseTexture(earthColor_);releaseTexture(earthClouds_);releaseTexture(earthMaterial_);}
-  if(assignment.scene!=Scene::Orbit&&assignment.scene!=Scene::Mars&&assignment.scene!=Scene::Earth&&assignment.scene!=Scene::Moon&&assignment.scene!=Scene::Jupiter&&assignment.scene!=Scene::Saturn&&assignment.scene!=Scene::Mercury&&assignment.scene!=Scene::Neptune&&assignment.scene!=Scene::Venus&&assignment.scene!=Scene::Uranus&&assignment.scene!=Scene::Pluto)releaseTexture(starTexture_);
+  if(assignment.scene!=Scene::Orbit&&(!bodyFacts(assignment.scene)||assignment.scene==Scene::Sun))
+   releaseTexture(starTexture_);
  }
  // Only mesh geometry needs depth. With MSAA its dedicated depth target is
  // sufficient; allocate single-sample depth only for the hardware fallback.
@@ -1167,11 +1188,40 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
  unsigned renderTiming=beginGpuStage(11);
  bool multisample=geometry&&orbitSamples_>1;
  bool usesDepth=geometry;
- preparePresentationTarget();auto target=buffers_[frameIndex_].Get();if(!multisample)transition(hdr_.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
- auto rtv=rtv_->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=(multisample?5:2)*rtvStride_;auto dsv=dsv_->GetCPUDescriptorHandleForHeapStart();if(multisample)dsv.ptr+=device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);list_->OMSetRenderTargets(1,&rtv,FALSE,usesDepth?&dsv:nullptr);
- const float clear[]={.002f,.003f,.006f,1};list_->ClearRenderTargetView(rtv,clear,0,nullptr);if(usesDepth)list_->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
- D3D12_VIEWPORT vp{0,0,float(width_),float(height_),0,1};D3D12_RECT sc{0,0,(LONG)width_,(LONG)height_};list_->RSSetViewports(1,&vp);list_->RSSetScissorRects(1,&sc);list_->SetGraphicsRootSignature(root_.Get());list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+ preparePresentationTarget();auto target=buffers_[frameIndex_].Get();if(directArt)transition(target,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_RENDER_TARGET);
+ else if(!multisample)transition(hdr_.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+ auto rtv=rtv_->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=(directArt?frameIndex_:multisample?5:2)*rtvStride_;auto dsv=dsv_->GetCPUDescriptorHandleForHeapStart();if(multisample)dsv.ptr+=device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);list_->OMSetRenderTargets(1,&rtv,FALSE,usesDepth?&dsv:nullptr);
+ // Reuse the unchanged outer sky in the existing scene target. The central
+ // region is fully repainted, including where the globe was last frame.
+ bool reuseSky=retainedSky_!=Scene::Off&&retainedSky_==assignment.scene&&
+  skyBrightness_==data.brightness&&skyPalette_==data.palette&&skyProbe_==data.spare[4];
+ retainedSky_=Scene::Off;
+ const float clear[]={.002f,.003f,.006f,1};if(!directArt&&!reuseSky)list_->ClearRenderTargetView(rtv,clear,0,nullptr);if(usesDepth)list_->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
+ D3D12_VIEWPORT vp{0,0,float(width_),float(height_),0,1};D3D12_RECT sc{0,0,(LONG)width_,(LONG)height_};
+ if(directArt){
+  data.spare[binding::directArtwork]=1;
+  vp.TopLeftX=float(presentationOffset_.x);vp.TopLeftY=float(presentationOffset_.y);
+  OffsetRect(&sc,presentationOffset_.x,presentationOffset_.y);
+ }
+ list_->RSSetViewports(1,&vp);list_->RSSetScissorRects(1,&sc);list_->SetGraphicsRootSignature(root_.Get());list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
  auto draw=[&](ID3D12PipelineState* state,float pass,unsigned count,unsigned instances=1){data.pass=pass;list_->SetPipelineState(state);list_->SetGraphicsRoot32BitConstants(0,32,&data,0);list_->DrawInstanced(count,instances,0,0);};
+ // The common 0.375-radius projection drifts at most .018 by .012.
+ // Include a conservative atmosphere margin and derivative guard pixels.
+ auto globe=[&](ID3D12PipelineState* sky,ID3D12PipelineState* material,unsigned slot){
+  retainedSky_=assignment.scene;skyBrightness_=data.brightness;skyPalette_=data.palette;skyProbe_=data.spare[4];
+  float shortEdge=float(std::min(width_,height_));
+  auto edge=[](float v,unsigned limit){return LONG(std::clamp(v,0.f,float(limit)));};
+  float x=width_*.5f+.075f*shortEdge,y=height_*.5f-.008f*shortEdge;
+  float margin=.43f*shortEdge+3;
+  D3D12_RECT region{edge(x-margin,width_),edge(y-margin,height_),
+                    edge(x+margin+1,width_),edge(y+margin+1,height_)};
+  if(reuseSky)list_->RSSetScissorRects(1,&region);
+  list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sky));draw(sky,0,3);
+  list_->RSSetScissorRects(1,&region);
+  list_->SetGraphicsRootDescriptorTable(2,gpu(slot));
+  draw(material,0,3);
+  list_->RSSetScissorRects(1,&sc);
+ };
  if(journey){
   // Project every body through one camera. The material shaders retain their
   // analytic globe/ring coverage and are composited from far to near.
@@ -1181,9 +1231,9 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
   // Keep movement=1 for their clock even at zero speed, suppressing only audio.
   base.movement=1;if(assignment.params.movement==0)base.reaction=0;
   data=base;for(int i=0;i<3;i++)data.spare[i]=forward[i];
-  list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(journeySky_.Get(),0,3);
+  list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sky));draw(journeySky_.Get(),0,3);
   const auto& visible=projection.visible;const auto visibleCount=projection.count;const float shortEdge=float(std::min(width_,height_));
-  constexpr unsigned slots[]={414,408,82,396,399,393,402,405,82,82,411};
+  constexpr unsigned slots[]={binding::sun,binding::mercury,binding::sky,binding::earth,binding::moon,binding::mars,binding::jupiter,binding::saturn,binding::sky,binding::sky,binding::pluto};
   for(size_t i=0;i<visibleCount;i++){
    const auto& body=visible[i];
    // The materials use an orthographic globe in projected short-edge units.
@@ -1196,17 +1246,17 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
    auto bounded=[](float value,unsigned limit){return LONG(std::clamp(value,0.f,float(limit)));};
    D3D12_RECT bounds{bounded(std::floor(centerX-extent),width_),bounded(std::floor(centerY-extent),height_),bounded(std::ceil(centerX+extent),width_),bounded(std::ceil(centerY+extent),height_)};
    list_->RSSetScissorRects(1,&bounds);
-   data=base;data.spare[8]=body.x;data.spare[9]=body.y;data.spare[10]=body.radius;
-   if(body.radius*shortEdge<24){data.detail=std::min(data.detail,.35f);data.spare[0]=0;}
+   data=base;data.spare[binding::projectedX]=body.x;data.spare[binding::projectedY]=body.y;data.spare[binding::projectedRadius]=body.radius;
+   if(body.radius*shortEdge<24){data.detail=std::min(data.detail,.35f);data.spare[binding::quality]=0;}
    list_->SetGraphicsRootDescriptorTable(2,gpu(slots[body.index]));draw(journeyPipelines_[body.index].Get(),0,3);
   }
   list_->RSSetScissorRects(1,&sc);
   data=base;
  }
- else if(assignment.scene==Scene::Aurora){list_->SetGraphicsRootDescriptorTable(2,gpu(69));draw(aurora_.Get(),0,3);}
+ else if(assignment.scene==Scene::Aurora){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::aurora));draw(aurora_.Get(),0,3);}
  else if(assignment.scene==Scene::Bloom){draw(bloomBackdrop_.Get(),0,3);draw(bloomSurface_.Get(),0,512*192*6);}
  else if(assignment.scene==Scene::TropicalIsland){
-  list_->SetGraphicsRootDescriptorTable(2,gpu(423));
+  list_->SetGraphicsRootDescriptorTable(2,gpu(binding::island));
   if(islandCoast_){
    transition(islandCoast_.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
    auto coastView=rtv_->GetCPUDescriptorHandleForHeapStart();coastView.ptr+=6*rtvStride_;list_->OMSetRenderTargets(1,&coastView,FALSE,nullptr);
@@ -1217,41 +1267,42 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
    list_->OMSetRenderTargets(1,&rtv,FALSE,nullptr);list_->RSSetViewports(1,&vp);draw(islandComposite_.Get(),0,3);
   }else draw(tropicalIsland_.Get(),0,3);
  }
- else if(assignment.scene==Scene::TropicalParadise){list_->SetGraphicsRootDescriptorTable(2,gpu(420));draw(tropicalParadise_.Get(),0,3);}
- else if(assignment.scene==Scene::ForestWater){list_->SetGraphicsRootDescriptorTable(2,gpu(417));draw(forestWater_.Get(),0,3);}
+ else if(assignment.scene==Scene::TropicalParadise){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::paradise));draw((directArt?paradiseSdr_:tropicalParadise_).Get(),0,3);}
+ else if(assignment.scene==Scene::ForestWater){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::forest));draw((directArt?forestSdr_:forestWater_).Get(),0,3);}
  else if(assignment.scene==Scene::SwedishChristmas){
   // A negative hour selects the playback cycle in both Christmas shaders.
-  data.spare[1]=-1.f;
+  data.spare[binding::localHour]=-1.f;
   if(assignment.christmasFollowLocalTime){
    SYSTEMTIME localTime{};
    GetLocalTime(&localTime);
-   data.spare[1]=localTime.wHour+(localTime.wMinute*60+localTime.wSecond+localTime.wMilliseconds*.001f)/3600.f;
+   data.spare[binding::localHour]=localTime.wHour+(localTime.wMinute*60+localTime.wSecond+localTime.wMilliseconds*.001f)/3600.f;
   }
-  list_->SetGraphicsRootDescriptorTable(2,gpu(426));draw(swedishChristmas_.Get(),0,3);
+  list_->SetGraphicsRootDescriptorTable(2,gpu(binding::winter));draw((directArt?winterSdr_:swedishChristmas_).Get(),0,3);
   constexpr float flakesPerLayer[]={245.f,120.f,28.f};
   const float aspect=vp.Width/vp.Height;
-  for(unsigned layer=0;layer<std::size(flakesPerLayer);++layer)
-   draw(swedishChristmasSnow_.Get(),float(layer),6,unsigned(std::ceil(flakesPerLayer[layer]*aspect)));
+  if(data.density>0)for(unsigned layer=0;layer<std::size(flakesPerLayer);++layer)
+   draw((directArt?snowSdr_:swedishChristmasSnow_).Get(),float(layer),6,unsigned(std::ceil(flakesPerLayer[layer]*aspect*data.density*(layer==0?.5f+.5f*data.detail:1.f))));
  }
  else if(isProceduralWorld(assignment.scene)){draw(proceduralWorlds_[size_t(assignment.scene)-size_t(Scene::Silk)].Get(),0,3);}
- else if(assignment.scene==Scene::Uranus){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(uranusSpace_.Get(),0,3);draw(uranus_.Get(),0,3);}
- else if(assignment.scene==Scene::Neptune){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(neptuneSpace_.Get(),0,3);draw(neptune_.Get(),0,3);}
- else if(assignment.scene==Scene::Venus){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(venusSpace_.Get(),0,3);draw(venus_.Get(),0,3);}
- else if(assignment.scene==Scene::Sun){list_->SetGraphicsRootDescriptorTable(2,gpu(414));draw(sun_.Get(),0,3);}
- else if(assignment.scene==Scene::Pluto){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(plutoSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(411));draw(pluto_.Get(),0,3);}
- else if(assignment.scene==Scene::Mercury){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(mercurySpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(408));draw(mercuryPlanet_.Get(),0,3);}
- else if(assignment.scene==Scene::Saturn){list_->SetGraphicsRootDescriptorTable(2,gpu(405));draw(saturn_.Get(),0,3);}
- else if(assignment.scene==Scene::Jupiter){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(jupiterSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(402));draw(jupiter_.Get(),0,3);}
- else if(assignment.scene==Scene::Moon){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(moonSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(399));draw(moon_.Get(),0,3);}
- else if(assignment.scene==Scene::Earth){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(earthSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(396));draw(earth_.Get(),0,3);}
- else if(assignment.scene==Scene::Mars){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(marsSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(393));draw(mars_.Get(),0,3);}
- else if(assignment.scene==Scene::Orbit){list_->SetGraphicsRootDescriptorTable(2,gpu(82));draw(space_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(72));draw(planet_.Get(),0,256*128*6);draw(planet_.Get(),3,24*12*6,400);draw(planet_.Get(),5,8*4*6,1800);draw(planet_.Get(),6,48*24*6,18);draw(planet_.Get(),4,96*48*6,3);draw(atmosphere_.Get(),7,128*64*6);draw(atmosphere_.Get(),2,256*128*6);draw(atmosphere_.Get(),1,256*128*6);}
+ else if(assignment.scene==Scene::Uranus){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sky));draw(uranusSpace_.Get(),0,3);draw(uranus_.Get(),0,3);}
+ else if(assignment.scene==Scene::Neptune){globe(neptuneSpace_.Get(),neptune_.Get(),binding::sky);}
+ else if(assignment.scene==Scene::Venus){globe(venusSpace_.Get(),venus_.Get(),binding::sky);}
+ else if(assignment.scene==Scene::Sun){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sun));draw(sun_.Get(),0,3);}
+ else if(assignment.scene==Scene::Pluto){globe(plutoSpace_.Get(),pluto_.Get(),binding::pluto);}
+ else if(assignment.scene==Scene::Mercury){globe(mercurySpace_.Get(),mercuryPlanet_.Get(),binding::mercury);}
+ else if(assignment.scene==Scene::Saturn){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::saturn));draw(saturn_.Get(),0,3);}
+ else if(assignment.scene==Scene::Jupiter){globe(jupiterSpace_.Get(),jupiter_.Get(),binding::jupiter);}
+ else if(assignment.scene==Scene::Moon){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sky));draw(moonSpace_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(binding::moon));draw(moon_.Get(),0,3);}
+ else if(assignment.scene==Scene::Earth){globe(earthSpace_.Get(),earth_.Get(),binding::earth);}
+ else if(assignment.scene==Scene::Mars){globe(marsSpace_.Get(),mars_.Get(),binding::mars);}
+ else if(assignment.scene==Scene::Orbit){list_->SetGraphicsRootDescriptorTable(2,gpu(binding::sky));draw(space_.Get(),0,3);list_->SetGraphicsRootDescriptorTable(2,gpu(binding::orbit));draw(planet_.Get(),0,256*128*6);draw(planet_.Get(),3,24*12*6,400);draw(planet_.Get(),5,8*4*6,1800);draw(planet_.Get(),6,48*24*6,18);draw(planet_.Get(),4,96*48*6,3);draw(atmosphere_.Get(),7,128*64*6);draw(atmosphere_.Get(),2,256*128*6);draw(atmosphere_.Get(),1,256*128*6);}
  else if(assignment.scene==Scene::Smoke){auto visible=flowmapLive_?flowmapTotal_.resource.Get():density_[d_].resource.Get();transition(visible,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);transition(curl_.resource.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);list_->SetGraphicsRootDescriptorTable(2,gpu(flowmapLive_?335:76+d_*3));list_->SetGraphicsRootDescriptorTable(4,gpu(fineAtlasEnabled_?376+fineAtlasIndex_*2:380));if(fineAtlasEnabled_){transition(fineAtlases_[fineAtlasIndex_].Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);data.spare[8]=256;data.spare[9]=fineAtlasFront_?16.f:8.f;}
  list_->SetGraphicsRootDescriptorTable(3,gpu(fineLightingEnabled_?382:380));
  if(fineLightingEnabled_){transition(fineForward_.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);data.spare[11]=1;}
  draw(smoke_.Get(),0,3);if(fineLightingEnabled_)transition(fineForward_.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);if(fineAtlasEnabled_)transition(fineAtlases_[fineAtlasIndex_].Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);transition(curl_.resource.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);transition(visible,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);}
  if(assignment.scene==Scene::Smoke&&smokeFilamentsEnabled_)drawSmokeFilaments(data);
  endGpuStage(renderTiming);
+ if(!directArt){
  unsigned postTiming=beginGpuStage(13);
  if(multisample){
   transition(orbitColor_.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
@@ -1260,6 +1311,15 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
   transition(orbitColor_.Get(),D3D12_RESOURCE_STATE_RESOLVE_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
   transition(hdr_.Get(),D3D12_RESOURCE_STATE_RESOLVE_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
  }else transition(hdr_.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+ // Snow remains at full cadence. The broad illumination from the landscape
+ // evolves slowly enough to reuse the last filtered light between updates.
+ const bool winter=assignment.scene==Scene::SwedishChristmas;
+ const float lightClock=data.spare[3]>0?data.spare[3]:data.time;
+ if(!winter||nextWinterBloom_<0||lightClock>=nextWinterBloom_||
+    lightClock<nextWinterBloom_-.26f||winterDensity_!=data.density||winterLocal_!=assignment.christmasFollowLocalTime||data.brightness!=winterBrightness_||data.palette!=winterPalette_){
+ nextWinterBloom_=winter?lightClock+.125f:-1.f;
+ winterDensity_=data.density;winterLocal_=assignment.christmasFollowLocalTime;
+ winterBrightness_=data.brightness;winterPalette_=data.palette;
  D3D12_VIEWPORT bloomViewport{0,0,float((width_+3)/4),float((height_+3)/4),0,1};list_->RSSetViewports(1,&bloomViewport);
  data.pass=0;
  list_->SetPipelineState(alignedBloom()?bloomAligned_.Get():bloom_.Get());
@@ -1275,12 +1335,14 @@ bool Renderer::render(const Assignment& assignment,FrameData data,bool present){
   list_->SetGraphicsRootDescriptorTable(2,gpu(source));list_->DrawInstanced(3,1,0,0);
   transition(bloomTargets_[destination].Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
  }
+ }
  D3D12_VIEWPORT outputViewport{float(presentationOffset_.x),float(presentationOffset_.y),float(width_),float(height_),0,1};D3D12_RECT outputScissor{presentationOffset_.x,presentationOffset_.y,presentationOffset_.x+LONG(width_),presentationOffset_.y+LONG(height_)};list_->RSSetViewports(1,&outputViewport);list_->RSSetScissorRects(1,&outputScissor);
  transition(target,D3D12_RESOURCE_STATE_PRESENT,D3D12_RESOURCE_STATE_RENDER_TARGET);
  rtv=rtv_->GetCPUDescriptorHandleForHeapStart();rtv.ptr+=size_t(frameIndex_)*rtvStride_;list_->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
- data.spare[10]=float(presentationOffset_.x);data.spare[11]=float(presentationOffset_.y);outputConstants();list_->SetGraphicsRootDescriptorTable(2,gpu(66));auto postPipeline=assignment.scene==Scene::Orbit?(output_.hdr?postOrbitHdr_.Get():postOrbit_.Get()):(output_.hdr?postHdr_.Get():post_.Get());draw(postPipeline,assignment.scene==Scene::Orbit?1.f:0.f,3);
+ data.spare[10]=float(presentationOffset_.x);data.spare[11]=float(presentationOffset_.y);outputConstants();list_->SetGraphicsRootDescriptorTable(2,gpu(binding::scene));auto postPipeline=assignment.scene==Scene::Orbit?(output_.hdr?postOrbitHdr_.Get():postOrbit_.Get()):(output_.hdr?postHdr_.Get():post_.Get());draw(postPipeline,assignment.scene==Scene::Orbit?1.f:0.f,3);
  drawBodyStatistics(*cardAssignment,journey?tour.opacity:1.f);
  endGpuStage(postTiming);
+ }
  transition(target,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PRESENT);submit(directComposition_||!composedDesktop_||!present,directComposition_&&present);if(present){if(nonblocking_||composedDesktop_||compositionSwapChain_)tryPresent();else check(swap_->Present(1,0),"Present wallpaper");}
  return true;
 }

@@ -35,6 +35,8 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float ringR=length(ringP.xz),footprint=max(fwidth(ringR)*.5,.00002);
  float tau=saturnRingDepth(ringR,footprint);
  float muRingView=max(abs(ray.y),.0001),muRingLight=max(abs(bodyLight.y),.0001);
+ // Pixel-filtered fine radial variation follows the measured ring profile.
+ tau*=1.+.055*detail*cos(ringR*393.+sin(ringR*33.))*exp(-.5*pow(393*footprint,2));
  float ringAlpha=1-exp(-tau/muRingView);
  if(ringT<0)ringAlpha=0;
  // Ring shadow on the globe uses the same radial optical-depth profile.
@@ -61,7 +63,7 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  float scattering=ringScattering(tau,muRingView,muRingLight,ray.y*bodyLight.y<0);
  float3 ringColor=lerp(float3(.55,.49,.39),float3(.9,.85,.73),saturate((ringR-1.239)/.7));
  ringColor*=.88+.10*sin(ringR*85+2*sin(ringR*23))*exp(-.5*pow(85*footprint,2))+.05*sin(ringR*220)*exp(-.5*pow(220*footprint,2));
- float3 ring=ringColor*scattering*(.65*ringVisibility+.005);
+ float3 ring=ringColor*scattering*(.65*ringVisibility+.005+.008*(1.-muRingView)*ringVisibility);
  float audio=movement>0?1+reaction*saturate(energy)*.06:1;
  globe=saturnGrade(globe)*audio;ring=saturnGrade(ring)*audio;
  // Ring emission is premultiplied. Composite against the far layer first.

@@ -22,25 +22,17 @@ struct FrameData {
  float spare[12]{};
 };
 class Renderer {
- friend struct HdrTestHarness;
 public:
  Renderer(HWND,unsigned,unsigned,const std::filesystem::path&,bool debug=false,bool forceSingleSample=false,std::shared_ptr<GpuContext> context={});
  ~Renderer();
  bool configureOutput(const OutputConfig&,bool retry=false);
  const OutputConfig& output()const{return output_;}
- ID3D12PipelineState* outputPipelineIdentity()const{return output_.hdr?postHdr_.Get():post_.Get();}
  void setNonblocking(bool enabled){nonblocking_=enabled;}
  bool ready();
  bool compositorPresentation()const{return composedDesktop_||compositionSwapChain_;}
  bool compositionSwapChain()const{return compositionSwapChain_;}
  bool directComposition()const{return directComposition_;}
- bool deviceRemoved()const{return context_->removed();}
- std::shared_ptr<GpuContext> context()const{return context_;}
  uint64_t mutableAllocations()const{return allocations()-assetBytes_;}
- ID3D12Resource* textureIdentity(unsigned slot)const;
- ID3D12Resource* simulationIdentity()const{return velocity_[0].resource.Get();}
- ID3D12Resource* targetIdentity()const{return hdr_.Get();}
- ID3D12PipelineState* pipelineIdentity()const{return earth_.Get();}
  bool render(const Assignment&,FrameData,bool present=true);
  void resize(unsigned,unsigned);
  void trimSceneTargets();
@@ -52,7 +44,6 @@ public:
  void setPressureMultigrid(bool enabled){if(velocity_[0].resource||(enabled&&(grid_>128||(grid_&(grid_-1)))))throw std::runtime_error("Multigrid capture requires power-of-two grid32 to128 before initialization");pressureMultigrid_=enabled;}
  void setSmokeFilaments(bool enabled){smokeFilamentsEnabled_=enabled;}
  double videoPosition()const;
- bool hasVideoFrame()const{return videoView_!=nullptr;}
  bool videoRateKnown()const{return videoRateKnown_;}
  double videoPlaybackRate()const{return acceptedVideoRate_;}
  const std::wstring& videoRateMessage()const{return videoRateMessage_;}
@@ -148,9 +139,8 @@ private:
  struct Frame {ComPtr<ID3D12CommandAllocator> allocator;uint64_t fence=0;};
  std::shared_ptr<GpuContext> context_;
  std::map<ID3D12Resource*,std::shared_ptr<SharedTexture>> textureLeases_;
- std::map<unsigned,ID3D12Resource*> assetSlots_;
  bool cachedTexture(const std::wstring&,ComPtr<ID3D12Resource>&,unsigned);
- void retainTexture(const std::wstring&,const ComPtr<ID3D12Resource>&,unsigned);
+ void retainTexture(const std::wstring&,const ComPtr<ID3D12Resource>&);
  void releaseAsset(ComPtr<ID3D12Resource>&);
  OutputConfig output_{},requestedOutput_{};bool outputConfigured_=false;
  ComPtr<ID3D12PipelineState> postHdr_,postOrbit_,postOrbitHdr_,bodyStatisticsHdr_;
@@ -201,13 +191,19 @@ private:
  ComPtr<ID3D12PipelineState> earth_,earthSpace_;
  ComPtr<ID3D12PipelineState> mars_,marsSpace_;
  ComPtr<ID3D12Resource> orbitColor_,orbitDepth_;unsigned orbitSamples_=1;uint64_t orbitTargetBytes_=0,depthTargetBytes_=0;
- std::array<ComPtr<ID3D12Resource>,2> bloomTargets_,auroraTextures_;
+ std::array<ComPtr<ID3D12Resource>,2> bloomTargets_;
+ bool compactPlanets_=false;
+ Scene retainedSky_=Scene::Off;
+ float skyBrightness_=0,skyPalette_=0,skyProbe_=0;
+ bool winterLocal_=false;
+ float winterDensity_=-1,nextWinterBloom_=-1, winterBrightness_=-1, winterPalette_=-1;
  std::filesystem::path assetDirectory_;uint64_t assetBytes_=0;bool starForeground_=false;
  ComPtr<ID3D12PipelineState> bloomSurface_,bloomBackdrop_,aurora_,space_,planet_,atmosphere_,smoke_,fluid_,fluidPressure_,fluidMultigrid_,post_,bloom_,bloomAligned_,videoPipeline_;
  bool alignedBloom()const{return width_%4==0&&height_%4==0;}
  ComPtr<ID3D12Resource> forestReflection_,tropicalArtwork_,islandArtwork_,islandSand_;
  ComPtr<ID3D12PipelineState> forestWater_,tropicalParadise_,tropicalIsland_,islandCoastPipeline_,islandComposite_;
  ComPtr<ID3D12Resource> christmasNight_,christmasDay_,christmasTomte_;
+ ComPtr<ID3D12PipelineState> winterSdr_,snowSdr_,forestSdr_,paradiseSdr_;
  ComPtr<ID3D12PipelineState> swedishChristmas_;
  ComPtr<ID3D12PipelineState> swedishChristmasSnow_;
  void loadSwedishChristmas();

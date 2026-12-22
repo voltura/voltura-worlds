@@ -31,7 +31,11 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
   float slope=clamp(dot(bump,light)-mu,-.15,.15);
   float incidence=max(mu0+slope*smoothstep(0,.08,mu0),0)*moonSun(mu);
   float diffuse=incidence*(.2+.8/max(mu0+muView,.08));
-  ground=albedo*diffuse;
+  // Crater slopes deepen toward sunset. Keep earthshine below the sunlit floor.
+  float grazing=1.-smoothstep(.0,.32,mu0);
+  float occlusion=1.-.24*grazing*saturate(-slope*9.);
+  float3 earthshine=float3(.00062,.00084,.0011)*muView*(1.-smoothstep(-.25,.04,mu));
+  ground=albedo*(diffuse*occlusion+earthshine);
   // Capture-only probes isolate geography, direct light and exact sphere masks.
   if(spare1.x==1)ground=albedo;
   if(spare1.x==2)ground=mu<-.02?1:0;

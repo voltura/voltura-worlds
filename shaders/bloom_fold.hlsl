@@ -13,10 +13,12 @@ float4 PS(BloomVertex input,bool front:SV_IsFrontFace):SV_TARGET{
  float3 base=palette<.5?float3(.008,.065,.85):palette<1.5?float3(.012,.42,.26):palette<2.5?float3(.68,.07,.025):float3(.25,.30,.43);
  float3 edge=palette<.5?float3(.03,.52,1):palette<1.5?float3(.08,.85,.65):palette<2.5?float3(1,.42,.12):float3(.65,.78,.95);
  float cavity=.28+.72*smoothstep(.0,.58,input.uv.y);
- float3 c=base*(.065+diffuse*1.45)*cavity;
+ float folds=sin(input.uv.x*125.6637+input.uv.y*8.);
+ float glaze=.035*folds*detail*(1.-smoothstep(.01,.05,fwidth(input.uv.x)));
+ float3 c=base*(1.+glaze)*(.065+diffuse*1.45)*cavity;
  c+=edge*(soft*.32*cavity+rim*.38*(.35+.65*cavity));
  c+=float3(.65,.82,1)*spec*.65*(.45+.55*facing)*cavity;
  float lip=smoothstep(.988,1,input.uv.y);
- c+=edge*lip*.22;
+ c+=edge*lip*(.18+.09*facing);
  return float4(tone(c),1);
 }

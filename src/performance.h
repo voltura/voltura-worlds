@@ -1,3 +1,4 @@
+#include "scene_catalog.h"
 #pragma once
 #include "model.h"
 #include <algorithm>
@@ -10,7 +11,7 @@ inline double frameCeiling(const DisplayPerformance& p,double hz){return std::mi
 inline bool canCopyFrameLimit(FrameLimit limit,double hz){return limit==FrameLimit::Auto||displayRefresh(hz)+.12>=(limit==FrameLimit::Fps30?30.:60.);}
 inline Assignment importForDisplay(const Assignment& source,const Assignment& destination){auto copy=source;copy.performance=destination.performance;copy.output=destination.output;copy.showBodyStatistics=destination.showBodyStatistics;copy.christmasFollowLocalTime=destination.christmasFollowLocalTime;return copy;}
 inline Assignment copyForDisplay(const Assignment& source,const Assignment& destination,double hz){auto copy=source;if(!canCopyFrameLimit(copy.performance.frameLimit,hz))copy.performance.frameLimit=destination.performance.frameLimit;return copy;}
-inline bool adaptiveDetail(Scene scene){return scene==Scene::Smoke||scene==Scene::Silk||scene==Scene::Eclipse||scene==Scene::Drift||scene==Scene::Contour||scene==Scene::Ripples||scene==Scene::Sun||scene==Scene::ForestWater||scene==Scene::TropicalIsland;}
+using shellmenu::adaptiveDetail;
 inline std::vector<double> cadenceLevels(const DisplayPerformance& p,double hz){
  hz=displayRefresh(hz);double top=frameCeiling(p,hz);std::vector<double> rates;
  // Fixed caps also use refresh divisors while adapting; exact cap remains the
@@ -30,18 +31,27 @@ struct FrameDeadline {
 struct PerformanceState {
  DisplayPerformance requested{};Scene scene=Scene::Off;double refresh=60;
  std::vector<double> rates;size_t cadence=0;int detail=2;
- bool active=false;double warmUntil=0,gpuSum=0,lastGpuMs=0;unsigned frames=0,misses=0;
+ bool active=false;double warmUntil=0,gpuSum=0;unsigned frames=0,misses=0;
  FrameDeadline deadline;
  std::optional<std::pair<size_t,int>> trial;
  double fps()const{return rates.empty()?60:rates[cadence];}
  bool adaptive()const{return requested.quality==Quality::Auto||requested.frameLimit==FrameLimit::Auto;}
  bool configure(DisplayPerformance p,double hz,Scene nextScene,double now){
   hz=displayRefresh(hz);if(!rates.empty()&&requested==p&&refresh==hz&&scene==nextScene)return false;
-  requested=p;refresh=hz;scene=nextScene;rates=cadenceLevels(p,hz);cadence=0;detail=p.quality==Quality::Eco?0:2;trial.reset();restart(now);return true;
+  requested=p;refresh=hz;scene=nextScene;rates=cadenceLevels(p,hz);
+  // Slow backgrounds do not need to chase 60 Hz. Explicit limits retain
+  // their existing behavior, including the manual High + 60 FPS combination.
+  if(p.frameLimit==FrameLimit::Auto&&scene!=Scene::Video){
+   double preferred=p.quality==Quality::Eco?24.:
+    (p.quality==Quality::Auto&&(shellmenu::describe(scene).solar||scene==Scene::SwedishChristmas||
+      scene==Scene::Contour||scene==Scene::Aurora||scene==Scene::TropicalParadise)?30.:60.);
+   while(rates.size()>1&&rates.front()>preferred+.12)rates.erase(rates.begin());
+  }
+  cadence=0;detail=p.quality==Quality::Eco?0:2;trial.reset();restart(now);return true;
  }
- void restart(double now){warmUntil=now+2;deadline.reset(now);gpuSum=0;frames=misses=0;lastGpuMs=0;}
+ void restart(double now){warmUntil=now+2;deadline.reset(now);gpuSum=0;frames=misses=0;}
  void setActive(bool value,double now){if(active!=value){active=value;restart(now);}}
- void sample(double now,double gpuMs,bool missed){if(now<warmUntil||!std::isfinite(gpuMs)||gpuMs<=0||gpuMs>10000)return;gpuSum+=gpuMs;lastGpuMs=gpuMs;++frames;misses+=missed;}
+ void sample(double now,double gpuMs,bool missed){if(now<warmUntil||!std::isfinite(gpuMs)||gpuMs<=0||gpuMs>10000)return;gpuSum+=gpuMs;++frames;misses+=missed;}
  bool lower(double now){
   if(!adaptive())return false;
   if(scene==Scene::TropicalIsland&&requested.quality==Quality::Auto&&detail>0)--detail;
@@ -67,7 +77,7 @@ struct AdapterPerformance {
   double work=0;bool missed=false,eligible=false;
   for(auto* p:displays)if(p->active){if(now<p->warmUntil){for(auto* q:displays){q->gpuSum=0;q->frames=q->misses=0;}overload=headroom=0;return;}work+=p->gpuSum;missed|=p->frames>=3&&p->misses>p->frames/5;eligible|=p->frames>0;}
   double utilization=work/(interval*1000);
-  bool hot=eligible&&(utilization>.5||missed),cool=eligible&&utilization<.35&&!missed;
+  bool hot=eligible&&(utilization>.30||missed),cool=eligible&&utilization<.18&&!missed;
   overload=hot?overload+1:0;headroom=cool?headroom+1:0;
   if(hot){for(auto* p:displays)if(p->active&&p->trial){p->cadence=p->trial->first;p->detail=p->trial->second;p->trial.reset();p->restart(now);overload=headroom=0;break;}}
   if(overload>=3){

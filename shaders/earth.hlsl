@@ -54,9 +54,11 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
    float distribution=a2/(earthPi*denom*denom);
    float visibility=1/(4*(nv*(1-.06)+.06)*(nl*(1-.06)+.06));
    float fresnel=.0204+.9796*pow(1-saturate(dot(halfVector,light)),5);
-   glint=water*fresnel*distribution*visibility*diffuse*sunTransmission*shadow;
+   // Break up the specular lobe with cloud cover and a co-rotating swell.
+   float swell=1.+.085*detail*sin(body.y*203.+body.x*121.+earthClock()*.27)*sin(body.z*146.-body.y*59.);
+   glint=swell*water*fresnel*distribution*visibility*diffuse*sunTransmission*shadow;
   }
-  city=float3(1,.63,.28)*pow(material.g,1.35)*(.42/earthPi)*(1-smoothstep(-.12,.02,mu))*exp(-viewCloud*2.5/max(nv,.22));
+  city=lerp(float3(1,.56,.23),float3(1,.79,.51),material.g)*pow(material.g,1.35)*(.42/earthPi)*(1-smoothstep(-.16,.015,mu))*exp(-viewCloud*2.5/max(nv,.22));
   if(probe==6)city=0;
   ground=(ground+glint+city)*surfaceCoverage;
  }
@@ -77,13 +79,17 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET{
  // Integrate the atmosphere in front of the opaque sphere, or the full limb.
  float zOuter=sqrt(max(earthAirRadius*earthAirRadius-r2,0));
  float zInner=r2<1?sqrt(max(1-r2,0)):-zOuter;
- float stride=max(zOuter-zInner,0)/24;
+ // Spend the full integration budget on the long grazing paths.
+ float path=max(zOuter-zInner,0);
+ int samples=materialQuality()>1.5?24:(materialQuality()>.5?18:12);
+ if(path>.14)samples=24;
+ float stride=path/samples;
  float3 optical=0,scattering=0;
  float cosTheta=-light.z;
  float phaseR=3*(1+cosTheta*cosTheta)/(16*earthPi);
  float g=.76,phaseM=(1-g*g)/(4*earthPi*pow(1+g*g-2*g*cosTheta,1.5));
  float audio=movement>0?1+reaction*saturate(energy)*.06:1;
- [unroll]for(int i=0;i<24;i++){
+ [loop]for(int i=0;i<samples;i++){
   float3 p=float3(q,zOuter-(i+.5)*stride);
   float r=length(p),height=max(r-1,0);
   float rayleigh=exp(-height/earthHR)*density,mie=exp(-height/earthHM)*density;

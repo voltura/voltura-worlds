@@ -3,7 +3,7 @@ struct BloomVertex {float4 position:SV_POSITION;float3 world:TEXCOORD0;float2 uv
 // Restore the original continuous rolled sheet. Density gently changes the
 // curl spacing; the default value of one preserves the original 8.7-radian roll.
 float3 bloomSurface(float2 uv){
- float t=time*movement*.16*(.5+.5*flow);
+ float t=(time*movement+flowClock())*.08;
  float a=uv.x*6.283185;
  float v=uv.y;
  float curl=v*(8.7+(density-1)*1.5)-.9;

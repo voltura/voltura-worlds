@@ -42,7 +42,7 @@ ChristmasFrame VS(uint id : SV_VertexID) {
  [unroll]for(int i=0;i<9;i++){
   float age=frac((t+i)/9.);
   float2 center=artworkAspect*float2(
-   .04*age+sin(age*8.-t*.58)*.007*age,
+   (.016+.024*flow)*age+sin(age*8.-t*.58)*.007*age*turbulence,
    -.08*age-.014*age*age);
   float spread=artworkAspect*(.004+.012*age);
   float opacity=lerp(.25,.32,frame.daylight)*sin(3.141593*age)*(1.-.46*age);
@@ -62,7 +62,7 @@ float3 chimneySmoke(float3 color,float2 p,float t,ChristmasFrame frame) {
  // Limit the puff work to the chimney and the sky immediately above it.
  float2 position=(p-chimney)*artworkMetric;
  float height=-position.y;
- float lateral=position.x-.42*height;
+ float lateral=position.x-(.18+.24*flow)*height;
  [branch]if(height<0.||height>.21||abs(lateral)>.015+.27*height)return color;
 
  // Advect the wisps at the rise speed of the puffs. The bend grows as
@@ -74,7 +74,7 @@ float3 chimneySmoke(float3 color,float2 p,float t,ChristmasFrame frame) {
 
  // A continuous stream reaches the first few puffs even as a new puff forms.
  float streamRadius=.007+min(height,.055)*.13;
- float stream=1.-smoothstep(0.,streamRadius,abs(position.x-.37*height));
+ float stream=1.-smoothstep(0.,streamRadius,abs(position.x-(.13+.24*flow)*height));
  float transmission=1.-stream*(1.-smoothstep(.019,.062,height))*lerp(.29,.42,frame.daylight);
  [unroll]for(int i=0;i<9;i++){
   float4 puff=frame.puffs[i];
@@ -107,7 +107,7 @@ float3 twinkleTree(float3 color,float2 p,float t,float pixelSize) {
 float3 glitterSnow(float3 color,float2 p,float pixelSize,ChristmasFrame frame) {
  [branch]if(p.y<.77||p.y>.95)return color;
  [unroll]for(int i=0;i<10;i++){
-  float strength=frame.glints[i/4][i%4];
+  float strength=frame.glints[i/4][i%4]*saturate(detail);
   float size=.0070*(i%3==0?1.25:1.);
   float2 delta=(p-snowGlints[i])*artworkMetric;
   float2 quadrant=abs(delta);
@@ -133,15 +133,35 @@ float4 PS(ChristmasFrame frame) : SV_TARGET {
  float t=time*movement;
  float daylight=frame.daylight;
  float twilight=4.*daylight*(1.-daylight);
- float3 night=nightArtwork.Sample(linearClamp,p).rgb;
- float3 day=dayArtwork.Sample(linearClamp,p).rgb;
- float3 color=lerp(night,day,daylight);
- color+=twilight*day*float3(.19,.055,.015)*(1.-smoothstep(.1,.75,p.y));
+ float2 dx=ddx(p),dy=ddy(p);
+ // The local clock spends twenty hours per day at an exact endpoint.
+ float3 color;
+ [branch]if(daylight==0.)color=nightArtwork.SampleGrad(linearClamp,p,dx,dy).rgb;
+ else if(daylight==1.)color=dayArtwork.SampleGrad(linearClamp,p,dx,dy).rgb;
+ else {
+  float3 night=nightArtwork.SampleGrad(linearClamp,p,dx,dy).rgb;
+  float3 day=dayArtwork.SampleGrad(linearClamp,p,dx,dy).rgb;
+  color=lerp(night,day,daylight);
+  float horizon=1.-smoothstep(.08,.47,abs(p.y-.38));
+  color+=twilight*day*float3(.23,.075,.016)*horizon;
+ }
+ // Only warm highlights and their spill breathe, leaving roof edges intact.
+ [branch]if(p.x>.49&&p.x<.94&&p.y>.45&&p.y<.89&&daylight<1.){
+  float warmth=saturate((color.r-color.b)*3.);
+  float flicker=.024*sin(t*1.41+p.x*32.)+.016*sin(t*2.7+p.x*11.);
+  float spill=radialGlow((p-float2(.665,.735))*float2(1.7,1.),.145);
+  float2 fade=smoothstep(0.,.018,min(p-float2(.49,.45),float2(.94,.89)-p));
+  color+=fade.x*fade.y*(1.-daylight)*(1.+energy*reaction*.3)*
+    (warmth*color*(.045+flicker)+float3(.033,.014,.003)*spill*spill);
+ }
 
  float pixelSize=.5*cover.y/resolution.y;
  color=chimneySmoke(color,p,t,frame);
  color=twinkleTree(color,p,t,pixelSize);
  color=glitterSnow(color,p,pixelSize,frame);
+ color*=1.+.035*reaction*energy*daylight;
  color=paintTomte(color,p,daylight,frame.tomte);
- return float4(tone(color),1.);
+ if(palette>.5)color*=palette<1.5?float3(1.12,1.015,.88):palette<2.5?float3(.86,.99,1.16):float3(.93,1.04,1.09);
+ if(palette>2.5)color=lerp(color,dot(color,float3(.21,.72,.07)),.48);
+ return float4(artworkOutput(tone(color),frame.uv*resolution),1.);
 }

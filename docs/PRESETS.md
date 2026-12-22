@@ -2,6 +2,10 @@
 
 The native library's Presets window owns one cancellable worker at a time. It snapshots connected display assignments under the application state mutex, then performs hashing, package I/O, media installation and decoder/GPU preflight off the UI thread. Completion returns to the UI thread, rechecks mapped monitor IDs and adapter LUIDs, and commits all mapped assignments and global preferences under one mutex. The existing settings-save queue persists that consistent state. Playback continues during save/export; transient playback state is excluded.
 
+## Library preferences and rotations
+
+Favorites and per-display World adjustment history live in settings. They stay local when exporting a preset. A preset includes the active assignment and its current playlist snapshot, so the receiving PC can play the same rotation with its own separate favorites. Daily cycles store four ordered Worlds and an optional December override. Applying one selects the appropriate local time slot. Older assignments without a playlist keep their existing playback mode. For Swedish Christmas, the winterControls flag distinguishes an intentional zero snowfall setting from formerly inactive values.
+
 ## Persistence
 
 `%LOCALAPPDATA%\Voltura\Worlds\presets\{GUID}.world` is a self-contained version-2 archive. The GUID is independent of the user-visible name and remains stable across updates and renames. Name comparison uses Windows ordinal case-insensitive Unicode comparison. Archive replacement uses a unique sibling pending file and atomic Windows replacement. Cancel/error removes the pending file and preserves the previous archive. Cancellation applies until the final commit boundary.

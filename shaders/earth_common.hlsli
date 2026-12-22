@@ -11,7 +11,6 @@ float3 earthRZ(float3 p,float a){float s,c;sincos(a,s,c);return float3(c*p.x-s*p
 float earthSpin(){return radians(-15)+earthClock()*(2*earthPi/900);}
 float earthPitch(){return radians(12)+sin(earthClock()*.0017)*.012*flow;}
 float3 earthToBody(float3 p){return earthRY(earthRX(earthRZ(p,-radians(23.44)),-earthPitch()),-earthSpin());}
-float3 earthToWorld(float3 p){return earthRZ(earthRX(earthRY(p,earthSpin()),earthPitch()),radians(23.44));}
 float2 earthScreen(float2 uv){
 #ifdef JOURNEY
  return journeyScreen(uv);

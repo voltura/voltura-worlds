@@ -64,7 +64,10 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
    // Diluted gold should not wash cooler pigments in orange self-emission.
    // The continuous ramp preserves the original gain for pure gold.
    float hotGold=pow(saturate((gold-.25)/.75),2);
-   float3 emission=float3(1,.24,.015)*hotGold*(.03+fringe*.8);
+   float mixed=saturate(1.-dot(weights,weights));
+   pigment=lerp(pigment,mixture,mixed*fringe*.23);
+   lighting*=1.+.09*fringe-.035*(1.-fringe);
+   float3 emission=float3(1,.24,.015)*hotGold*(.03+fringe*.84);
    if(spare0.w>.5&&spare0.w<3.5){lighting=1;emission=0;}
    if(spare0.w>2.5){pigment=1;emission=0;}
    float alpha=1-exp(-den*stride);col+=transmission*alpha*(pigment*lighting+emission);transmission*=1-alpha;

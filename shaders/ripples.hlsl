@@ -80,7 +80,9 @@ float4 PS(float4 pixel:SV_POSITION,float2 uv:TEXCOORD):SV_TARGET {
  float lightPath=depth/.86;
  float3 absorption=float3(1.5,.67,.5);
  float3 transmission=exp(-absorption*path);
- float3 bottomLight=bottom*exp(-absorption*lightPath);
+ float shimmer=sin(bed.x*27.+bed.y*18.+t)*sin(bed.y*24.-t*.74);
+ float lens=1.+.075*shimmer*detail*exp(-depth*2.)*saturate(abs(height)*130.);
+ float3 bottomLight=bottom*exp(-absorption*lightPath)*lens;
  float3 waterTint=palette<.5?float3(.018,.095,.082):lerp(colorA(),colorB(),.35)*.14;
  // The same advected cloud field casts broad, soft illumination changes on
  // the water and bed, including areas untouched by the current drop packets.

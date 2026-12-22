@@ -5,9 +5,9 @@ float4 artworkCubicWeights(float t){
  return float4(-.5*t+t*t-.5*t*t*t,1-2.5*t*t+1.5*t*t*t,
                .5*t+2*t*t-1.5*t*t*t,-.5*t*t+.5*t*t*t);
 }
-float3 sampleArtwork(float2 p){
+float3 sampleArtwork(float2 p,float2 dx,float2 dy){
  uint width,height;artwork.GetDimensions(width,height);
- float2 size=float2(width,height),dx=ddx(p),dy=ddy(p);
+ float2 size=float2(width,height);
  float bias=exp2((1-saturate(detail))*.6);
  // Keep mip filtering when reducing artwork. Reconstruct only magnification.
  float footprint=max(length(dx*size),length(dy*size))*bias;
@@ -69,8 +69,15 @@ float3 authoredAurora(float2 uv){
  // Broad advection and a smaller counterflow evolve at different rates. Keep
  // displacement subtle enough that the authored wisps retain their structure.
  float2 displacement=float2(sin(p.y*4.3+t*.18)+.30*sin(p.y*9.1-t*.13),cos(p.x*4.7-t*.15)+.24*sin(p.y*6.3+t*.23));
- p+=displacement*float2(.015,.020)*edge*(1+audio*.2);
- float3 sampleColor=sampleArtwork(p);
+ p+=displacement*float2(.015,.020)*edge*(1+audio*.2)*flow;
+ // Curved emission strands move through the authored veil independently.
+ float curtain=p.x+.055*sin(p.y*6.+t*.14)+.006*sin(p.y*17.-t*.21)*turbulence;
+ float phase=curtain*247.+sin(curtain*42.+t*.35)*2.8;
+ float filament=sin(phase+t*.27)*cos(phase*.47-t*.12);
+ filament*=1.-smoothstep(.8,2.7,fwidth(phase));
+ float2 dx=ddx(p),dy=ddy(p);
+ p.x+=.0012*filament*edge*turbulence;
+ float3 sampleColor=sampleArtwork(p,dx,dy);
  // Invert the existing display curve to preserve authored contrast and color.
  float3 encoded=lerp(12.92*sampleColor,1.055*pow(max(sampleColor,0),1/2.4)-.055,step(.0031308,sampleColor));
  float3 radiance=-log(max(.004,1-pow(saturate(encoded),2.2)));
@@ -80,6 +87,7 @@ float3 authoredAurora(float2 uv){
  // Dense crossings carry more light; the thin veils keep their dark-space
  // separation. This reuses the authored signal instead of adding stripe noise.
  float luminance=dot(radiance,float3(.2126,.7152,.0722));
+ radiance*=1.+density*edge*(.063*filament+.045*sin(curtain*11.-t*.23));
  radiance*=.90+.24*luminance/(.35+luminance);
  return radiance*(1+audio*.12);
 }
